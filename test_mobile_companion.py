@@ -151,6 +151,30 @@ class MobileCompanionHTTPTests(unittest.TestCase):
             self.assertIn("queryHistory.push(sql)", body)
             self.assertIn("50 queries in memory", body)
             self.assertIn("Run SQL", body)
+            self.assertIn('id="formatBtn"', body)
+            self.assertIn("api('/api/format',{sql})", body)
+
+    def test_sql_format_endpoint_requires_pairing_and_preserves_literals(self):
+        with self.assertRaises(HTTPError) as err:
+            self.request_json("/api/format", {"sql": "select 1;"})
+        self.assertEqual(err.exception.code, 401)
+
+        token = self.pair()
+        status, result = self.request_json("/api/format", {
+            "sql": "select id,name from users where note = 'FROM  text' and active=1;"
+        }, token=token)
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+        self.assertIn("SELECT id,", result["formatted"])
+        self.assertIn("FROM users", result["formatted"])
+        self.assertIn("= 'FROM  text'", result["formatted"])
+        self.assertIn("AND active = 1", result["formatted"])
+
+    def test_sql_format_endpoint_enforces_the_shared_sql_size_limit(self):
+        token = self.pair()
+        with self.assertRaises(HTTPError) as err:
+            self.request_json("/api/format", {"sql": " " + ("x" * mobile_companion.MAX_SQL_BYTES)}, token=token)
+        self.assertEqual(err.exception.code, 413)
 
     def test_companion_refuses_to_start_without_master_password_verifier(self):
         with self.assertRaisesRegex(ValueError, "Set a master password"):
