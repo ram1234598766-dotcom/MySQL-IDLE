@@ -500,4 +500,4 @@ For suspected vulnerabilities, follow [SECURITY.md](SECURITY.md) and contact the
 
 ## License
 
-No explicit open-source license file is currently present in the repository. Unless a license is added, do not assume the project grants broad reuse, modification or redistribution rights.
+MySQL IDLE is distributed under the [MIT License](LICENSE). The license permits use, modification, distribution and private/commercial use, subject to the license's notice and warranty terms.
