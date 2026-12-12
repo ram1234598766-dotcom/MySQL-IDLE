@@ -53,6 +53,7 @@ from decimal import Decimal
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from sql_formatter import format_sql
 from feature_governor import APPROVAL_TTL_SECONDS, FeatureGovernor
 from password_auth import (
     MIN_PASSWORD_LENGTH as MIN_MASTER_PASSWORD_LENGTH,
@@ -204,6 +205,7 @@ Keys:
   Enter           run the statement      Shift+Enter  new line inside a statement
   Up / Down       command history        Alt+P / Alt+N  (same)
   Tab             autocomplete keywords, databases, tables and columns
+  Ctrl+Shift+F    format the editable SQL input
   Esc             clear the current line
   Ctrl+N          connect                Ctrl+S  save shell log
   F5              run a .sql script      F6      show last result in a grid
@@ -1392,6 +1394,7 @@ class MySQLIDLE:
         edit_m.add_command(label="Copy", accelerator="Ctrl+C", command=self.do_copy)
         edit_m.add_command(label="Paste", accelerator="Ctrl+V", command=self.do_paste)
         edit_m.add_command(label="Select All", accelerator="Ctrl+A", command=self.do_select_all)
+        edit_m.add_command(label="Format SQL Input", accelerator="Ctrl+Shift+F", command=self.format_sql_input)
         edit_m.add_separator()
         edit_m.add_command(label="Clear Shell", accelerator="Ctrl+L", command=self.clear_shell)
         bar.add_cascade(label="Edit", menu=edit_m)
@@ -1525,6 +1528,7 @@ class MySQLIDLE:
         self.context_menu.add_command(label="Cut", command=self.do_cut)
         self.context_menu.add_command(label="Copy", command=self.do_copy)
         self.context_menu.add_command(label="Paste", command=self.do_paste)
+        self.context_menu.add_command(label="Format SQL Input", command=self.format_sql_input)
         self.context_menu.add_separator()
         self.context_menu.add_command(label="Clear Shell", command=self.clear_shell)
 
@@ -1551,6 +1555,7 @@ class MySQLIDLE:
             "<Control-s>": self.save_log,
             "<Control-q>": self.on_close,
             "<Control-l>": self.clear_shell,
+            "<Control-Shift-f>": self.format_sql_input,
             "<Control-Break>": self.cancel_query,
             "<F5>": self.run_script,
             "<F6>": self.show_grid,
@@ -1794,6 +1799,20 @@ class MySQLIDLE:
 
     def do_select_all(self):
         self.text.tag_add("sel", "1.0", "end-1c")
+
+    def format_sql_input(self):
+        """Format only the editable SQL prompt; shell output remains untouched."""
+        source = self.text.get("input_start", "end-1c")
+        if not source.strip():
+            self.hint_var.set("Enter SQL to format.")
+            return
+        try:
+            formatted = format_sql(source)
+        except (TypeError, ValueError) as exc:
+            self.hint_var.set(f"SQL could not be formatted: {exc}")
+            return
+        self.set_input(formatted)
+        self.hint_var.set("SQL formatted. Review it before execution.")
 
     def zoom(self, delta):
         self.font.configure(size=max(6, min(40, int(self.font.cget("size")) + delta)))
