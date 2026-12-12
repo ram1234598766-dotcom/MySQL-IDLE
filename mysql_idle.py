@@ -76,7 +76,7 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
     PYMYSQL_IMPORT_ERROR = _pymysql_exc
 
 APP_NAME = "MySQL IDLE"
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 
 
 def _resource_path(relative_path):
@@ -1449,8 +1449,8 @@ class MySQLIDLE:
         root.title(APP_NAME)
         _apply_window_icon(root)
         _configure_ttk_style(root)
-        root.geometry("1080x720")
-        root.minsize(760, 500)
+        root.geometry("1180x800")
+        root.minsize(840, 560)
         root.configure(bg="#F5F8FC")
 
         families = set(tkfont.families())
@@ -1582,6 +1582,37 @@ class MySQLIDLE:
         brand_note.pack(side=tk.RIGHT, anchor="center", padx=(8, 4))
 
         tk.Frame(self.root, bg="#263852", height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
+
+        # Two-row quick-action toolbar keeps common features visible at narrower widths.
+        toolbar = tk.Frame(self.root, bg="#EAF0F7", padx=12, pady=6, bd=0)
+        toolbar.pack(side=tk.TOP, fill=tk.X)
+        self.toolbar_frame = toolbar
+        rows = []
+        for _ in range(2):
+            action_row = tk.Frame(toolbar, bg="#EAF0F7", bd=0)
+            action_row.pack(side=tk.TOP, fill=tk.X, pady=2)
+            rows.append(action_row)
+
+        def quick_action(parent, text, command, primary=False):
+            return tk.Button(
+                parent, text=text, command=command,
+                font=("Segoe UI", 9, "bold"),
+                bg="#2563EB" if primary else "#FFFFFF",
+                fg="#FFFFFF" if primary else "#20314B",
+                activebackground="#1D4ED8" if primary else "#DCE8F7",
+                activeforeground="#FFFFFF" if primary else "#14213A",
+                relief=tk.FLAT, bd=0, padx=11, pady=6,
+                highlightthickness=0, cursor="hand2",
+            )
+
+        quick_action(rows[0], "Connect", self.connect_dialog, primary=True).pack(side=tk.LEFT, padx=(0, 7))
+        quick_action(rows[0], "Run SQL Script", self.run_script).pack(side=tk.LEFT, padx=3)
+        quick_action(rows[0], "Format SQL", self.format_sql_input).pack(side=tk.LEFT, padx=3)
+        quick_action(rows[0], "Explain SELECT", self.explain_current_query).pack(side=tk.LEFT, padx=3)
+        quick_action(rows[1], "Schema Explorer", self.show_schema_explorer).pack(side=tk.LEFT, padx=(0, 3))
+        quick_action(rows[1], "Result Grid", self.show_grid).pack(side=tk.LEFT, padx=3)
+        quick_action(rows[1], "Feature Governance", self.show_feature_governance).pack(side=tk.LEFT, padx=3)
+        quick_action(rows[1], "Mobile Companion", self.show_mobile_companion).pack(side=tk.LEFT, padx=3)
 
         status = tk.Frame(self.root, bg="#EAF0F7", padx=10, pady=5)
         status.pack(side=tk.BOTTOM, fill=tk.X)

@@ -1,7 +1,9 @@
 package com.mysqlidle.mobile
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
+import android.webkit.ValueCallback
 import android.net.http.SslCertificate
 import android.net.http.SslError
 import android.widget.Button
@@ -35,6 +38,7 @@ class MainActivity : Activity() {
     private var root: LinearLayout? = null
     private var web: WebView? = null
     private var baseUri: Uri? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pinnedFingerprint: String = ""
     private val blue = Color.rgb(37, 99, 235)
     private val ink = Color.rgb(15, 23, 42)
@@ -46,10 +50,18 @@ class MainActivity : Activity() {
         window.statusBarColor = paper
         window.navigationBarColor = paper
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        pinnedFingerprint = prefs.getString("certificate_fingerprint", "").orEmpty()
         showConnectScreen()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedBackground(fill: Int, stroke: Int = Color.rgb(220, 228, 239)): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), stroke)
+        }
 
     private fun label(text: String, size: Float, color: Int = ink): TextView =
         TextView(this).apply {
@@ -168,8 +180,8 @@ class MainActivity : Activity() {
                 android.text.InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setText(prefs.getString("server_url", ""))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(Color.WHITE)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = roundedBackground(Color.WHITE)
         }
         page.addView(address, LinearLayout.LayoutParams(-1, dp(56)).apply {
             topMargin = dp(8)
@@ -185,8 +197,8 @@ class MainActivity : Activity() {
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_GO
             setText(pinnedFingerprint)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(Color.WHITE)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = roundedBackground(Color.WHITE)
         }
         page.addView(fingerprint, LinearLayout.LayoutParams(-1, dp(56)).apply {
             topMargin = dp(8)
@@ -204,7 +216,21 @@ class MainActivity : Activity() {
         }
         page.addView(button("Verify and connect", onClick = {
             connect(address.text.toString(), fingerprint.text.toString())
-        }), LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(22) })
+        }), LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
+
+        page.addView(Button(this).apply {
+            text = "Forget saved desktop"
+            isAllCaps = false
+            setTextColor(muted)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(231, 237, 246))
+            setOnClickListener {
+                prefs.edit().remove("server_url").remove("certificate_fingerprint").apply()
+                pinnedFingerprint = ""
+                address.text.clear()
+                fingerprint.text.clear()
+                Toast.makeText(this@MainActivity, "Saved desktop address and certificate forgotten.", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(22) })
 
         page.addView(label("Network security", 16f).apply {
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -259,7 +285,11 @@ class MainActivity : Activity() {
         }
         pinnedFingerprint = fingerprint
         baseUri = Uri.parse(parsed.toASCIIString())
-        prefs.edit().putString("server_url", text).apply()
+        // This is public certificate identity data, not a MySQL account secret.
+        prefs.edit()
+            .putString("server_url", text)
+            .putString("certificate_fingerprint", fingerprint)
+            .apply()
         showWebView(requireNotNull(baseUri))
     }
 
@@ -377,6 +407,31 @@ class MainActivity : Activity() {
         }
         var pageLoadFailed = false
         browser.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: WebChromeClient.FileChooserParams
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                        "text/plain", "application/sql", "text/x-sql", "application/octet-stream"
+                    ))
+                }
+                return try {
+                    startActivityForResult(picker, REQUEST_SQL_FILE)
+                    true
+                } catch (_: Exception) {
+                    fileChooserCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    Toast.makeText(this@MainActivity, "No compatible file picker is available.", Toast.LENGTH_SHORT).show()
+                    false
+                }
+            }
+
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 loadingBar.progress = newProgress
                 if (!pageLoadFailed && newProgress < 100) {
@@ -472,10 +527,26 @@ class MainActivity : Activity() {
         else showConnectScreen()
     }
 
+    @Deprecated("Deprecated in Android API 33; retained for broad API 24+ support.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SQL_FILE) return
+        val callback = fileChooserCallback ?: return
+        fileChooserCallback = null
+        val selected = if (resultCode == RESULT_OK) data?.data else null
+        callback.onReceiveValue(selected?.let { arrayOf(it) })
+    }
+
     override fun onDestroy() {
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = null
         web?.stopLoading()
         web?.destroy()
         web = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_SQL_FILE = 4207
     }
 }
