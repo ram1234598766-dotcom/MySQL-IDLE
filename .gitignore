@@ -8,3 +8,7 @@ dist/
 .mysql_idle.json
 settings.json
 application.log*
+
+assets/mysqlidle.ico
+assets/wizard-image.bmp
+assets/wizard-small.bmp

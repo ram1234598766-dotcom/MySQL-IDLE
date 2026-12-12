@@ -256,6 +256,28 @@ def verify_password(password: Any, record: Any) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+def backup_password_record(path: str | os.PathLike[str]) -> Path | None:
+    """Move an existing verifier aside before an explicitly requested local reset.
+
+    The backup contains only the salted verifier, never the plaintext password.
+    The caller must obtain user confirmation before invoking this function.
+    """
+    target = Path(path)
+    if not target.exists():
+        return None
+    # Validate first: never move an unexpected or corrupt file as a valid record.
+    load_password_record(target)
+    from datetime import datetime, timezone
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = target.with_name(f"{target.name}.backup-{stamp}")
+    suffix = 1
+    while backup.exists():
+        backup = target.with_name(f"{target.name}.backup-{stamp}-{suffix}")
+        suffix += 1
+    os.replace(target, backup)
+    return backup
+
+
 def load_password_record(path: str | os.PathLike[str]) -> dict[str, Any] | None:
     """Load a verifier from disk.
 

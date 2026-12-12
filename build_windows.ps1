@@ -2,24 +2,33 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 Write-Host '== MySQL IDLE release builder ==' -ForegroundColor Cyan
-$Python = Get-Command py -ErrorAction SilentlyContinue
-if (-not $Python) {
+$Launcher = Get-Command py -ErrorAction SilentlyContinue
+if (-not $Launcher) {
     throw 'Python Launcher (py.exe) is required on the BUILD machine. End users do not need Python after packaging.'
 }
 
-py -3.15 --version
-py -3.15 -m pip install --upgrade pip
-py -3.15 -m pip install -r requirements.txt pyinstaller==6.22.3 pillow==12.3.0
-py -3.15 -m pip check
+# Isolate release dependencies from unrelated packages installed globally on the build machine.
+$VenvPath = Join-Path $PSScriptRoot '.venv'
+if (-not (Test-Path (Join-Path $VenvPath 'Scripts\python.exe'))) {
+    py -3.15 -m venv $VenvPath
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated Python 3.15 build environment.' }
+}
+$PythonExe = Join-Path $VenvPath 'Scripts\python.exe'
+& $PythonExe --version
+& $PythonExe -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw 'Build environment pip upgrade failed.' }
+& $PythonExe -m pip install -r requirements.txt pyinstaller==6.22.3 pillow==12.3.0
+if ($LASTEXITCODE -ne 0) { throw 'Build dependency installation failed.' }
+& $PythonExe -m pip check
 if ($LASTEXITCODE -ne 0) { throw 'Python dependency consistency check failed.' }
 
-py -3.15 tools/sync_logo_resources.py
+& $PythonExe tools/sync_logo_resources.py
 if ($LASTEXITCODE -ne 0) { throw 'Exact logo resource sync failed.' }
 
-py -3.15 tools/generate_brand_assets.py
+& $PythonExe tools/generate_brand_assets.py
 if ($LASTEXITCODE -ne 0) { throw 'Brand asset generation failed.' }
 
-py -3.15 -m unittest -v test_mysql_idle.py test_mobile_companion.py test_feature_governor.py test_password_auth.py test_packaging_branding.py
+& $PythonExe -m unittest -v test_mysql_idle.py test_mobile_companion.py test_feature_governor.py test_password_auth.py test_packaging_branding.py
 if ($LASTEXITCODE -ne 0) { throw 'Automated tests failed; packaging was stopped.' }
 
 if (Test-Path .\build) { Remove-Item .\build -Recurse -Force }
@@ -30,9 +39,9 @@ if (Test-Path .\dist\installer\MySQLIDLE-Setup.exe) {
     Remove-Item .\dist\installer\MySQLIDLE-Setup.exe -Force
 }
 
-py -3.15 -m PyInstaller --clean --noconfirm mysql_idle.spec
+& $PythonExe -m PyInstaller --clean --noconfirm mysql_idle.spec
 if ($LASTEXITCODE -ne 0) { throw 'Folder build failed.' }
-py -3.15 -m PyInstaller --clean --noconfirm mysql_idle_portable.spec
+& $PythonExe -m PyInstaller --clean --noconfirm mysql_idle_portable.spec
 if ($LASTEXITCODE -ne 0) { throw 'Portable one-file build failed.' }
 
 if (-not (Test-Path .\dist\mysql_idle\mysql_idle.exe)) {

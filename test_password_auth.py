@@ -41,6 +41,20 @@ class PasswordAuthTests(unittest.TestCase):
             self.assertNotIn(password, path.read_text(encoding="utf-8"))
             self.assertIsNone(password_auth.load_password_record(Path(tmp) / "missing.json"))
 
+    def test_explicit_reset_backs_up_verifier_without_plaintext(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "master_password.json"
+            password_auth.save_password_record(path, "A sufficiently strong master password")
+            backup = password_auth.backup_password_record(path)
+            self.assertFalse(path.exists())
+            self.assertIsNotNone(backup)
+            self.assertTrue(backup.is_file())
+            self.assertTrue(password_auth.verify_password(
+                "A sufficiently strong master password",
+                password_auth.load_password_record(backup),
+            ))
+            self.assertIsNone(password_auth.backup_password_record(path))
+
     def test_corrupt_existing_file_does_not_trigger_first_run_setup(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "master_password.json"

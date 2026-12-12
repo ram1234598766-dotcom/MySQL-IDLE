@@ -62,6 +62,7 @@ from query_intelligence import (
 from feature_governor import APPROVAL_TTL_SECONDS, FeatureGovernor
 from password_auth import (
     MIN_PASSWORD_LENGTH as MIN_MASTER_PASSWORD_LENGTH,
+    backup_password_record,
     load_password_record,
     save_password_record,
     verify_password,
@@ -667,6 +668,10 @@ class ConnectDialog(tk.Toplevel):
                     text="Enter the master password to unlock this app. It is verified locally and is not sent to MySQL.",
                     bg="white", fg="#475569", wraplength=390, justify=tk.LEFT,
                 ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 0))
+                ttk.Button(
+                    access, text="Forgot master password? Reset local access",
+                    command=self._reset_master_password,
+                ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(7, 0))
             access.columnconfigure(1, weight=1)
 
         tk.Label(
@@ -770,6 +775,37 @@ class ConnectDialog(tk.Toplevel):
         self.wait_visibility()
         self.grab_set()
         parent.wait_window(self)
+
+    def _reset_master_password(self):
+        """Offer an explicit local-account recovery without touching MySQL."""
+        if not messagebox.askyesno(
+            "Reset MySQL IDLE master password?",
+            "This resets only the local MySQL IDLE app lock. It does NOT change, "
+            "read, or reset any MySQL account password or database.\n\n"
+            "The current salted verifier will be preserved as a timestamped backup. "
+            "After reset, close and reopen MySQL IDLE to create a new master password.\n\n"
+            "Anyone with access to this Windows account can perform this local reset. Continue?",
+            icon="warning", parent=self,
+        ):
+            return
+        try:
+            backup = backup_password_record(MASTER_PASSWORD_PATH)
+        except (OSError, ValueError) as exc:
+            logging.exception("Could not back up the master-password verifier")
+            messagebox.showerror(
+                "Master password reset failed",
+                "The existing verifier was not changed.\n\n" + str(exc),
+                parent=self,
+            )
+            return
+        logging.warning("Local master-password reset requested; previous verifier backed up to %s", backup)
+        messagebox.showinfo(
+            "Local access reset",
+            "The previous verifier was safely backed up. Restart MySQL IDLE and create "
+            "a new master password. Your MySQL account and databases are unchanged.",
+            parent=self,
+        )
+        self.destroy()
 
     def _update_advanced_caption(self):
         marker = "▾" if self.advanced_open else "▸"

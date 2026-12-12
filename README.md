@@ -173,6 +173,8 @@ MySQL IDLE opens the **Connect to MySQL** window first. The master-password cont
 
 Keep both passwords safe. There is no plaintext master password to recover from the application's settings files.
 
+**Forgot the MySQL IDLE master password?** In the existing-master-password dialog, select **Forgot master password? Reset local access** and confirm the warning. The app backs up the current salted verifier in the same per-user application-data folder, then closes. Reopen MySQL IDLE to create and confirm a new master password. This recovery resets only the local application lock: it does not read, change, or reset the MySQL account password, alter database users, or modify databases. The old master password cannot be recovered from the verifier.
+
 ## Connect to MySQL or MariaDB
 
 1. Start MySQL IDLE. The **Connect to MySQL** window opens automatically.
@@ -367,7 +369,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\build_windows.ps1
 ```
 
-The build script installs required Python packages, generates the branded assets, runs automated tests, and builds both desktop packaging styles.
+The build script creates an isolated `.venv` for release dependencies, installs the required Python packages there, generates the branded assets, runs automated tests, and builds both desktop packaging styles. This prevents unrelated packages in the developer's global Python environment from breaking the release build.
 
 Outputs:
 
