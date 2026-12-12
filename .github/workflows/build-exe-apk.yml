@@ -855,9 +855,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready != 'true'
         uses: softprops/action-gh-release@v3.0.3
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.1.0-build.{0}', github.run_number) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.2.0-build.{0}', github.run_number) }}
           target_commitish: main
-          name: MySQL IDLE 3.1 Build ${{ github.run_number }}
+          name: MySQL IDLE 3.2 Build ${{ github.run_number }}
           prerelease: true
           generate_release_notes: true
           files: |
@@ -868,9 +868,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready == 'true'
         uses: softprops/action-gh-release@v3.0.3
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.1.0-build.{0}', github.run_number) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.2.0-build.{0}', github.run_number) }}
           target_commitish: main
-          name: MySQL IDLE 3.1 Build ${{ github.run_number }}
+          name: MySQL IDLE 3.2 Build ${{ github.run_number }}
           prerelease: true
           generate_release_notes: true
           files: |

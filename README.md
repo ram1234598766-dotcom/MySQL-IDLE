@@ -1,4 +1,4 @@
-# MySQL IDLE 3.1
+# MySQL IDLE 3.2
 
 **An advanced desktop SQL workspace for MySQL and MariaDB, with an optional authenticated Android companion.**
 
@@ -56,9 +56,12 @@ This release adds a bounded Schema Explorer and read-only query-plan diagnostics
 
 - Use a responsive SQL interface in the Android app, linked to the desktop-hosted companion.
 - Pair with the Windows master password and a temporary code shown on the desktop.
-- Verify the desktop HTTPS certificate by comparing its complete SHA-256 fingerprint before connecting.
+- Verify the desktop HTTPS certificate by comparing its complete SHA-256 fingerprint before connecting; the native Android app remembers this public fingerprint and address until you explicitly forget the desktop.
 - Keep credentials and mobile query history session-only rather than saving them in persistent browser storage.
-- Use query history and quick templates for common read-only checks, such as server version, current database, database/table lists, and server time.
+- Use a dark or light theme, larger touch targets, and a mobile-oriented editor layout.
+- Import local .sql or .txt files up to 2 MiB into the editor for review before execution.
+- Filter result previews, copy individual cells, copy filtered preview data, or export the complete CSV result.
+- Use query history and an expanded template library for server checks, row previews, counts, filters, joins, and starter DDL/DML.
 - Format SQL from the Android editor using the same desktop-hosted formatter before execution.
 - Run an estimated EXPLAIN for a single read-only SELECT and review access paths and index warnings.
 - Browse the active database's tables, columns, and indexes from the paired mobile workspace.
@@ -304,6 +307,8 @@ The Android app is a companion interface; **the MySQL connection is made by the 
 - The desktop's companion certificate and temporary pairing code are short-lived. The certificate fingerprint changes when the desktop companion restarts; compare and enter the new fingerprint before reconnecting.
 - Pairing uses both the desktop master password and temporary code. The code has rate limits, and sessions expire after 30 minutes of inactivity.
 - The app keeps the mobile query history in page memory (up to 50 entries) and clears it on disconnect or session expiry. It does not write this history to persistent browser storage.
+- Imported SQL files are read locally by Android and loaded into the editor; they are not uploaded to the desktop until you explicitly execute a statement through the paired session.
+- Result filtering and copying operate on the bounded on-screen preview. The separate CSV export downloads the complete streamed result.
 - If the desktop companion is stopped, the phone cannot use it until you start it again.
 
 ### Mobile network safety
