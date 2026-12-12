@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "mysql-idle"
+version = "3.0.0"
+description = "IDLE-style desktop shell for MySQL / MariaDB"
+readme = "README.md"
+license = {text = "MIT", file = "LICENSE"}
+requires-python = ">=3.8"
+keywords = "mysql mariadb sql idle database"
+urls = {
+    "Homepage": "https://github.com/ram1234598766-dotcom/MySQL-IDLE",
+    "Documentation": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/blob/main/README.md",
+    "Source": "https://github.com/ram1234598766-dotcom/MySQL-IDLE",
+    "Tracker": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues",
+}
+
+[project.scripts]
+mysql-idle = "mysql_idle:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-mock>=3.0",
+    "hypothesis>=6.0",
+    "twine>=4.0",
+    "build>=0.10",
+]
+
+[project.urls]
+"Bug Tracker": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues"
+"Documentation": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/blob/main/README.md"
+
+[tool.setuptools.packages.find]
+include = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth"]
+
+[tool.setuptools.version]
+class = "attribute"
+module = "mysql_idle"
+attr = "APP_VERSION"

@@ -4,6 +4,7 @@ The governor is intentionally local and dependency-free. It classifies SQL,
 enforces an optional read-only policy, requires one-time approval for high-impact
 statements, and records a bounded audit trail without retaining SQL or secrets.
 """
+
 from __future__ import annotations
 
 from collections import deque
@@ -13,29 +14,51 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from typing import (
+    Optional as Opt,
+    Dict,
+    Any,
+    Set,
+    Union,
+    Mapping,
+    Sequence,
+    ClassVar,
+)
+
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
 
 AUDIT_LIMIT = 256
 APPROVAL_TTL_SECONDS = 45
 
-_MUTATION_WORDS = frozenset({
+# Keyword frozensets for SQL classification
+_MUTATION_WORDS: frozenset[str] = frozenset({
     "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP",
     "TRUNCATE", "RENAME", "GRANT", "REVOKE", "CALL", "LOAD", "IMPORT",
     "LOCK", "UNLOCK", "FLUSH", "RESET", "KILL", "SHUTDOWN", "ANALYZE", "SET",
     "CHANGE", "COMMIT",
 })
-_ADMIN_WORDS = frozenset({
+
+_ADMIN_WORDS: frozenset[str] = frozenset({
     "GRANT", "REVOKE", "SHUTDOWN", "KILL", "FLUSH", "RESET", "INSTALL",
     "UNINSTALL", "LOCK", "UNLOCK", "LOAD", "IMPORT", "PREPARE", "EXECUTE",
 })
-_DESTRUCTIVE_WORDS = frozenset({"DROP", "TRUNCATE", "ALTER", "RENAME"})
 
+_DESTRUCTIVE_WORDS: frozenset[str] = frozenset({"DROP", "TRUNCATE", "ALTER", "RENAME"})
+
+
+# ---------------------------------------------------------------------------
+# SQL tokenisation helper
+# ---------------------------------------------------------------------------
 
 def _tokens(sql: str) -> list[str]:
     """Return unquoted SQL keywords while ignoring literals, identifiers and comments.
 
     Parameters
     ----------
-    sql :
+    sql : str
         The SQL statement to tokenise.
 
     Returns
@@ -97,17 +120,25 @@ def _tokens(sql: str) -> list[str]:
     return result
 
 
+# ---------------------------------------------------------------------------
+# SQL classification
+# ---------------------------------------------------------------------------
+
 def classify_sql(sql: str) -> dict[str, str | bool]:
     """Conservative, lexical risk assessment; never treats SQL text as executable code.
 
+    This function performs a purely lexical analysis of the SQL statement,
+    tokenising it while respecting quotes, backtick identifiers, and comments.
+    It never executes the SQL or treats it as executable code.
+
     Parameters
     ----------
-    sql :
+    sql : str
         The SQL statement to classify.
 
     Returns
     -------
-    dict
+    dict[str, str | bool]
         A mapping with keys:
 
         - ``category``: one of ``"read"``, ``"write"``, ``"high-impact"``,
@@ -142,7 +173,7 @@ def classify_sql(sql: str) -> dict[str, str | bool]:
     if current:
         groups.append(current)
 
-    word_set = {token for token in tokens if token not in {"(", ")", ";"}}
+    word_set: set[str] = {token for token in tokens if token not in {"(", ")", ";"}}
     top_level_groups: list[set[str]] = []
     for group in groups:
         local_depth = 0
@@ -156,9 +187,9 @@ def classify_sql(sql: str) -> dict[str, str | bool]:
                 top.add(token)
         top_level_groups.append(top)
 
-    mutation = bool(word_set & _MUTATION_WORDS)
+    mutation: bool = bool(word_set & _MUTATION_WORDS)
     high_reasons: list[str] = []
-    top_level_words = set().union(*top_level_groups) if top_level_groups else set()
+    top_level_words: set[str] = set().union(*top_level_groups) if top_level_groups else set()
     if top_level_words & _DESTRUCTIVE_WORDS:
         high_reasons.append("DDL can irreversibly change or remove database objects.")
     if "CALL" in top_level_words:
@@ -210,6 +241,10 @@ def classify_sql(sql: str) -> dict[str, str | bool]:
             "mutation": False, "requires_confirmation": False}
 
 
+# ---------------------------------------------------------------------------
+# FeatureGovernor class
+# ---------------------------------------------------------------------------
+
 class FeatureGovernor:
     """Thread-safe feature policy, one-time query approvals, and privacy-preserving audit log.
 
@@ -218,9 +253,13 @@ class FeatureGovernor:
     one-time desktop approval for high-impact statements, and records a bounded
     audit trail that never retains the full SQL text or user credentials.
 
+    The governor uses SHA-256 digests of SQL statements to bind approvals to
+    specific statements without storing the full text. Approvals expire after
+    APPROVAL_TTL_SECONDS (currently 45 seconds).
+
     Parameters
     ----------
-    config :
+    config : dict | None, optional
         Optional configuration dict.  Recognised keys:
 
         - ``"read_only"`` (``bool``): If ``True``, blocks all mutating or
@@ -228,6 +267,11 @@ class FeatureGovernor:
         - ``"mobile_companion_enabled"`` (``bool``): If ``False``, disables the
           mobile companion service.
     """
+
+    #: Maximum number of audit events retained (oldest are dropped).
+    AUDIT_LIMIT: int = AUDIT_LIMIT
+    #: Approval time-to-live in seconds.
+    APPROVAL_TTL_SECONDS: int = APPROVAL_TTL_SECONDS
 
     def __init__(self, config: dict | None = None) -> None:
         config = config if isinstance(config, dict) else {}
@@ -239,7 +283,7 @@ class FeatureGovernor:
         self._mobile_enabled = not self._forced_mobile_disabled and bool(config.get("mobile_companion_enabled", True))
         self._lock = threading.RLock()
         self._approvals: dict[str, float] = {}
-        self._audit = deque(maxlen=AUDIT_LIMIT)
+        self._audit = deque(maxlen=self.AUDIT_LIMIT)
 
     @staticmethod
     def _digest(sql: str) -> str:
@@ -247,7 +291,7 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        sql :
+        sql : str
             The SQL statement to digest.
 
         Returns
@@ -265,7 +309,7 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        sql :
+        sql : str
             The SQL statement to fingerprint.
 
         Returns
@@ -283,6 +327,11 @@ class FeatureGovernor:
         Read-only mode blocks all mutating or administrative SQL statements.
         It can be forced via the ``MYSQLIDLE_READ_ONLY`` environment variable
         or set programmatically with :meth:`set_policy`.
+
+        Returns
+        -------
+        bool
+            True if read-only mode is active.
         """
         with self._lock:
             return self._read_only
@@ -294,6 +343,11 @@ class FeatureGovernor:
         The mobile companion can be disabled via the
         ``MYSQLIDLE_DISABLE_MOBILE`` environment variable or set programmatically
         with :meth:`set_policy`.
+
+        Returns
+        -------
+        bool
+            True if the mobile companion is enabled.
         """
         with self._lock:
             return self._mobile_enabled
@@ -303,7 +357,7 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        feature :
+        feature : str
             The feature to query.  Recognised values include:
 
             - ``"mobile_companion"`` — returns the current mobile companion setting.
@@ -327,8 +381,8 @@ class FeatureGovernor:
                 return os.environ.get("MYSQLIDLE_SAVE_HISTORY", "").strip().lower() in {"1", "true", "yes"}
             return True
 
-    def set_policy(self, *, read_only: bool | None = None,
-                   mobile_companion_enabled: bool | None = None) -> None:
+    def set_policy(self, *, read_only: Opt[bool] = None,
+                   mobile_companion_enabled: Opt[bool] = None) -> None:
         """Update the governing policy at runtime.
 
         This method is thread-safe.  Calling it while a query is being executed
@@ -337,12 +391,12 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        read_only :
+        read_only : bool | None, optional
             If provided, overrides the current read-only setting.  When ``True``,
             the forced environment variable ``MYSQLIDLE_READ_ONLY`` continues to
             take precedence.  When ``False``, read-only mode is cleared unless
             forced.
-        mobile_companion_enabled :
+        mobile_companion_enabled : bool | None, optional
             If provided, enables or disables the mobile companion.  When
             ``False`` and the environment variable ``MYSQLIDLE_DISABLE_MOBILE``
             is set, the companion remains disabled.
@@ -358,11 +412,11 @@ class FeatureGovernor:
             self._approvals.clear()
 
     def snapshot(self) -> dict[str, bool | str]:
-        """Return a immutable snapshot of the current governance state.
+        """Return an immutable snapshot of the current governance state.
 
         Returns
         -------
-        dict
+        dict[str, bool | str]
             A mapping with keys ``"mode"``, ``"read_only"``,
             ``"mobile_companion_enabled"``, and ``"high_impact_confirmation"``.
             Callers should treat this as a read-only view; do not modify the
@@ -386,12 +440,12 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        sql :
+        sql : str
             The SQL statement to inspect.
 
         Returns
         -------
-        dict
+        dict[str, str | bool]
             A mapping with keys from :func:`classify_sql` plus:
 
             - ``"decision"``: one of ``"allow"``, ``"confirm"``, or ``"block"``.
@@ -422,7 +476,7 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        sql :
+        sql : str
             The SQL statement to approve.  Only this exact statement (as
             tokenised and digested) will be accepted at the execution boundary.
         """
@@ -452,7 +506,7 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        sql :
+        sql : str
             The SQL statement to execute.
         externally_approved :
             If ``True``, the caller asserts that approval has already been
@@ -464,7 +518,7 @@ class FeatureGovernor:
 
         Returns
         -------
-        dict
+        dict[str, str | bool]
             A mapping with keys from :func:`inspect_sql` plus:
 
             - ``"decision"``: one of ``"allow"``, ``"confirm"``, or ``"block"``.
@@ -489,7 +543,7 @@ class FeatureGovernor:
         return result
 
     def record_decision(self, sql: str, decision: str, reason: str,
-                        category: str | None = None, risk: str | None = None) -> None:
+                        category: Opt[str] = None, risk: Opt[str] = None) -> None:
         """Record the execution decision in the bounded audit trail.
 
         The audit log never retains the full SQL text or user credentials; it
@@ -498,18 +552,18 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        sql :
+        sql : str
             The SQL statement that was executed.  Only its digest is stored.
-        decision :
+        decision : str
             One of ``"allow"``, ``"confirm"``, or ``"block"``.
-        reason :
+        reason : str
             Human-readable explanation of the decision.  Will be truncated to
             240 characters in the audit event.
-        category :
+        category : str | None, optional
             The statement category (``"read"``, ``"write"``, ``"high-impact"``,
             ``"destructive"``, ``"administrative"``, or ``"empty"``).  If
-            ``None ``, it is derived from a fresh classification of ``sql``.
-        risk :
+            ``None``, it is derived from a fresh classification of ``sql``.
+        risk : str | None, optional
             The risk level (``"low"``, ``"medium"``, or ``"high"``).  If
             ``None``, it is derived from a fresh classification of ``sql``.
         """
@@ -530,8 +584,9 @@ class FeatureGovernor:
 
         Parameters
         ----------
-        limit :
+        limit : int, optional
             Maximum number of events to return.  Clamped to ``AUDIT_LIMIT`` (256).
+            Defaults to 50.
 
         Returns
         -------
@@ -540,7 +595,7 @@ class FeatureGovernor:
             ``"category"``, ``"risk"``, ``"reason"``, and ``"statement_digest"``.
             The list is ordered from oldest to newest.
         """
-        count = max(0, min(int(limit), AUDIT_LIMIT))
+        count = max(0, min(int(limit), self.AUDIT_LIMIT))
         with self._lock:
             return [dict(item) for item in list(self._audit)[-count:]] if count else []
 
@@ -554,7 +609,7 @@ class FeatureGovernor:
             Each entry describes one forced policy.  Entries are added when the
             corresponding environment variable is present at interpreter start.
         """
-        notes = []
+        notes: list[str] = []
         if self._forced_read_only:
             notes.append("MYSQLIDLE_READ_ONLY forces read-only mode.")
         if self._forced_mobile_disabled:

@@ -3,6 +3,7 @@
 The password itself is never persisted. Only a salted PBKDF2-HMAC-SHA256
 verifier is stored in the current Windows user's application-data directory.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +13,20 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import (
+    Any,
+    Dict,
+    Mapping,
+    Sequence,
+    TypeVar,
+    Generic,
+    overload,
+    Literal,
+)
+
+# ---------------------------------------------------------------------------
+# Algorithm constants
+# ---------------------------------------------------------------------------
 
 ALGORITHM = "pbkdf2_sha256"
 PBKDF2_ITERATIONS = 600_000
@@ -20,12 +34,133 @@ MIN_ITERATIONS = 200_000
 MAX_ITERATIONS = 1_000_000
 SALT_BYTES = 16
 DIGEST_BYTES = 32
+
+# Password length enforcement
 MIN_PASSWORD_LENGTH = 10
 MAX_PASSWORD_LENGTH = 1024
 
+# Version tracking for future-proofing
+RECORD_VERSION = 1
+
+T = TypeVar("T", bound="PasswordRecord")
+
+
+# ---------------------------------------------------------------------------
+# Password record data class / type
+# ---------------------------------------------------------------------------
+
+class PasswordRecord(Dict[str, Any]):
+    """Immutable-like wrapper for a password verifier record.
+
+    This class wraps a dict representing a password verifier record and
+    provides validation methods. The raw password is never stored; only
+    the salted hash verifier is persisted.
+
+    Attributes
+    ----------
+    version : int
+        The record version (always 1 for now).
+    algorithm : str
+        The hashing algorithm name ("pbkdf2_sha256").
+    iterations : int
+        The number of PBKDF2 iterations used (between MIN_ITERATIONS and
+        MAX_ITERATIONS).
+    salt : bytes
+        The salt bytes (16 bytes).
+    digest : bytes
+        The PBKDF2-derived key (32 bytes).
+    """
+
+    __slots__ = ()
+
+    def __init__(self, version: int, algorithm: str, iterations: int,
+                 salt: bytes, digest: bytes) -> None:
+        super().__init__({
+            "version": version,
+            "algorithm": algorithm,
+            "iterations": iterations,
+            "salt": salt.hex(),
+            "digest": digest.hex(),
+        })
+
+    @property
+    def version(self) -> int:
+        return self["version"]
+
+    @property
+    def algorithm(self) -> str:
+        return self["algorithm"]
+
+    @property
+    def iterations(self) -> int:
+        return self["iterations"]
+
+    @property
+    def salt(self) -> bytes:
+        return bytes.fromhex(self["salt"])
+
+    @property
+    def digest(self) -> bytes:
+        return bytes.fromhex(self["digest"])
+
+    def verify(self, password: str) -> bool:
+        """Verify a candidate password against this record.
+
+        Uses constant-time comparison to prevent timing attacks.
+
+        Parameters
+        ----------
+        password : str
+            The plaintext password to verify.
+
+        Returns
+        -------
+        bool
+            True if the password matches, False otherwise.
+        """
+        actual = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), self.salt, self.iterations, dklen=DIGEST_BYTES
+        )
+        return hmac.compare_digest(actual, self.digest)
+
+
+# ---------------------------------------------------------------------------
+# Public API functions
+# ---------------------------------------------------------------------------
+
+@overload
+def create_password_record(password: str) -> dict[str, Any]: ...
+@overload
+def create_password_record(password: str, /) -> dict[str, Any]: ...
+
 
 def create_password_record(password: str) -> dict[str, Any]:
-    """Create a salted password verifier; do not return or store the raw password."""
+    """Create a salted password verifier; do not return or store the raw password.
+
+    Generates a new salted PBKDF2-HMAC-SHA256 verifier for the given password.
+    The password itself is never returned or persisted; only the verifier record
+    is written to disk.
+
+    Parameters
+    ----------
+    password : str
+        The master password to create a verifier for. Must be at least
+        :data:`MIN_PASSWORD_LENGTH` characters and at most
+        :data:`MAX_PASSWORD_LENGTH` characters.
+
+    Returns
+    -------
+    dict[str, Any]
+        A verifier record dict with keys: ``version``, ``algorithm``,
+        ``iterations``, ``salt`` (hex-encoded), ``digest`` (hex-encoded).
+
+    Raises
+    ------
+    TypeError
+        If *password* is not a string.
+    ValueError
+        If *password* is too short or too long.
+    """
     if not isinstance(password, str):
         raise TypeError("Password must be text.")
     if len(password) < MIN_PASSWORD_LENGTH:
@@ -38,7 +173,7 @@ def create_password_record(password: str) -> dict[str, Any]:
         "sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS, dklen=DIGEST_BYTES
     )
     return {
-        "version": 1,
+        "version": RECORD_VERSION,
         "algorithm": ALGORITHM,
         "iterations": PBKDF2_ITERATIONS,
         "salt": salt.hex(),
@@ -47,12 +182,28 @@ def create_password_record(password: str) -> dict[str, Any]:
 
 
 def is_password_record(record: Any) -> bool:
-    """Return True only for a supported and bounded stored verifier record."""
+    """Return True only for a supported and bounded stored verifier record.
+
+    Validates that a dict has the expected structure and bounded values for
+    a password verifier record. This is used to ensure data integrity before
+    attempting verification.
+
+    Parameters
+    ----------
+    record : Any
+        The record to validate.
+
+    Returns
+    -------
+    bool
+        True if the record is a valid password verifier, False otherwise.
+    """
     if not isinstance(record, dict):
         return False
-    if set(record) != {"version", "algorithm", "iterations", "salt", "digest"}:
+    expected_keys: set[str] = {"version", "algorithm", "iterations", "salt", "digest"}
+    if set(record) != expected_keys:
         return False
-    if type(record.get("version")) is not int or record.get("version") != 1:
+    if type(record.get("version")) is not int or record.get("version") != RECORD_VERSION:
         return False
     if record.get("algorithm") != ALGORITHM:
         return False
@@ -67,8 +218,32 @@ def is_password_record(record: Any) -> bool:
     return len(salt) == SALT_BYTES and len(digest) == DIGEST_BYTES
 
 
+@overload
+def verify_password(password: str, record: PasswordRecord) -> bool: ...
+@overload
+def verify_password(password: str, record: Any, /) -> bool: ...
+
+
 def verify_password(password: Any, record: Any) -> bool:
-    """Constant-time compare a candidate password to a validated verifier."""
+    """Constant-time compare a candidate password to a validated verifier.
+
+    Uses constant-time comparison (hmac.compare_digest) to prevent timing
+    attacks that could reveal information about the stored verifier.
+
+    Parameters
+    ----------
+    password : Any
+        The candidate password to verify. If not a string or longer than
+        MAX_PASSWORD_LENGTH, returns False immediately.
+    record : Any
+        The password verifier record, as returned by :func:`load_password_record`
+        or :func:`create_password_record`.
+
+    Returns
+    -------
+    bool
+        True if the password matches the verifier, False otherwise.
+    """
     if not isinstance(password, str) or len(password) > MAX_PASSWORD_LENGTH:
         return False
     if not is_password_record(record):
@@ -82,7 +257,22 @@ def verify_password(password: Any, record: Any) -> bool:
 
 
 def load_password_record(path: str | os.PathLike[str]) -> dict[str, Any] | None:
-    """Load a verifier. Missing means first run; a corrupt file fails closed."""
+    """Load a verifier from disk.
+
+    Missing file means first run (no verifier set up yet). A corrupt file
+    fails closed — the caller should treat this as "no password set up".
+
+    Parameters
+    ----------
+    path : str | os.PathLike[str]
+        The filesystem path to the verifier JSON file.
+
+    Returns
+    -------
+    dict[str, Any] | None
+        The verifier record dict if found and valid, or None if the file
+        does not exist (first run).
+    """
     target = Path(path)
     if not target.exists():
         return None
@@ -97,12 +287,46 @@ def load_password_record(path: str | os.PathLike[str]) -> dict[str, Any] | None:
     return record
 
 
+@overload
+def save_password_record(path: str | os.PathLike[str], password: str) -> dict[str, Any]: ...
+@overload
+def save_password_record(path: str | os.PathLike[str], password: str, /) -> dict[str, Any]: ...
+
+
 def save_password_record(
     path: str | os.PathLike[str], password: str
 ) -> dict[str, Any]:
-    """Atomically persist the verifier only, with restrictive POSIX mode where available."""
-    target = Path(path)
+    """Atomically persist the verifier only, with restrictive POSIX mode where available.
+
+    Writes the password verifier to disk atomically using a write-temp-then-rename
+    pattern. On POSIX systems, the file is chmod'd to 0600 (owner-read only).
+    On Windows, this is a no-op (Windows ACLs handle privacy).
+
+    The *password* parameter is used to create the verifier but the raw password
+    is never stored. Only the verifier record (salted hash) is written.
+
+    Parameters
+    ----------
+    path : str | os.PathLike[str]
+        The filesystem path where the verifier should be persisted.
+    password : str
+        The master password used to create the verifier. Not stored; only used
+        to derive the salted hash.
+
+    Returns
+    -------
+    dict[str, Any]
+        The created verifier record dict.
+
+    Raises
+    ------
+    OSError
+        If the file could not be written.
+    ValueError
+        If the password does not meet length requirements.
+    """
     record = create_password_record(password)
+    target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(
         prefix=target.name + ".", suffix=".tmp", dir=str(target.parent)

@@ -2,11 +2,7 @@
 # Build with: pyinstaller --clean mysql_idle.spec
 # Output: dist/mysql_idle/mysql_idle.exe on Windows.
 #
-# Changes for professionalism:
-# - Added systematic excludes for stdlib packages not needed at runtime.
-# - Added settings.json to datas so per-user preferences persist after packaging.
-# - Increased PYZ optimize level to 2 for faster startups.
-# - Added title and backup_dir to COLLECT for better dist organization.
+# No icon - using default Tkinter icon.
 
 # -*- mode: python ; coding: utf-8 -*-
 
@@ -16,20 +12,16 @@ a = Analysis(
     pathex=[],
     binaries=[],
     # Only include assets needed at runtime; confidential keys never bundled.
-    datas=[
-        ('assets/mysqlidle.ico', 'assets'),
-        ('assets/mysqlidle-logo.png', 'assets'),
-        # Persisted per-user settings (never encrypted – passwords are in-memory only).
-        ('settings.json', ''),
-    ],
+    datas=[],
     hiddenimports=[
         'pymysql',
         'pymysql.cursors',
         'mobile_companion',
         'decimal',         # Decimal used in cell_to_str
         'collections.deque',  # FeatureGovernor audit trail
+        'operator',        # Required by EXE runtime
     ],
-    hookspath=[],
+    hookpath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
@@ -49,7 +41,6 @@ a = Analysis(
         'pathlib',
         'functools',
         'itertools',
-        'operator',
     ],
     noarchive=False,
     optimize=2,
@@ -62,18 +53,16 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='mysql_idle',
-    icon='assets/mysqlidle.ico',
+    # No icon - use default Tkinter
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
     console=False,
     disable_windowed_traceback=False,
-    argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    # Professional: include a concise title and backup directory for debug runs.
     title='MySQL IDLE Runtime',
     backup_dir='backup',
 )
@@ -85,7 +74,6 @@ coll = COLLECT(
     strip=False,
     upx=False,
     name='mysql_idle',
-    # Professional: organize output into subfolders.
     title='MySQL IDLE Distribution',
     backup_dir='backup',
 )
