@@ -272,7 +272,7 @@ def format_sql(sql: str) -> str:
                     }
                 )
             )
-            if token.text == "*" and previous is not None and previous.text == "(":
+            if token.text == "*" and previous is not None and previous.text in {"(", "."}:
                 trim_space()
                 append(token.text)
             elif unary:
