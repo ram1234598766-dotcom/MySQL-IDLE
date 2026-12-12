@@ -122,6 +122,7 @@ jobs:
             "test_password_auth.py",
             "test_feature_governor.py",
             "test_sql_formatter.py",
+            "test_query_intelligence.py",
             "test_packaging_branding.py"
           )
           $stdoutPath = Join-Path $env:RUNNER_TEMP "mysqlidle-tests.stdout.log"
@@ -137,7 +138,7 @@ jobs:
           exit 0
       - name: Compile Python modules
         shell: pwsh
-        run: '& $env:MYSQLIDLE_PYTHON -m py_compile feature_governor.py sql_formatter.py mysql_idle.py mobile_companion.py test_feature_governor.py test_sql_formatter.py test_mysql_idle.py test_mobile_companion.py test_packaging_branding.py'
+        run: '& $env:MYSQLIDLE_PYTHON -m py_compile feature_governor.py sql_formatter.py query_intelligence.py mysql_idle.py mobile_companion.py test_feature_governor.py test_sql_formatter.py test_query_intelligence.py test_mysql_idle.py test_mobile_companion.py test_packaging_branding.py'
       - name: Build one-folder desktop app
         shell: pwsh
         run: '& $env:MYSQLIDLE_PYTHON -m PyInstaller --clean --noconfirm mysql_idle.spec'
@@ -854,9 +855,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready != 'true'
         uses: softprops/action-gh-release@v3.0.3
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.0.0-build.{0}', github.run_number) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.1.0-build.{0}', github.run_number) }}
           target_commitish: main
-          name: MySQL IDLE 3.0 Build ${{ github.run_number }}
+          name: MySQL IDLE 3.1 Build ${{ github.run_number }}
           prerelease: true
           generate_release_notes: true
           files: |
@@ -867,9 +868,9 @@ jobs:
         if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready == 'true'
         uses: softprops/action-gh-release@v3.0.3
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.0.0-build.{0}', github.run_number) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.1.0-build.{0}', github.run_number) }}
           target_commitish: main
-          name: MySQL IDLE 3.0 Build ${{ github.run_number }}
+          name: MySQL IDLE 3.1 Build ${{ github.run_number }}
           prerelease: true
           generate_release_notes: true
           files: |

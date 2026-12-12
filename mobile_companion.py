@@ -27,6 +27,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from sql_formatter import format_sql
+from query_intelligence import (
+    MAX_SCHEMA_TABLES, MAX_SCHEMA_COLUMNS, MAX_SCHEMA_INDEX_ROWS,
+    QueryIntelligenceError, build_explain_sql, build_schema_snapshot,
+    summarize_explain_json,
+)
 from feature_governor import FeatureGovernor
 from password_auth import is_password_record, verify_password
 
@@ -72,17 +77,18 @@ header{padding:18px 16px 12px;border-bottom:1px solid var(--line);position:stick
 <main class="wrap">
 <section id="pairPanel" class="panel"><h2>Unlock and pair with desktop</h2><p class="muted">Enter the same MySQL IDLE master password you set on Windows and the temporary code shown in Tools → Android / Mobile Companion. The Windows desktop rejects a wrong password. Compare the SHA-256 certificate fingerprint before connecting and keep both devices on the same trusted private network.</p><div class="field"><label for="masterPassword">MySQL IDLE master password</label><div class="secret-control"><input id="masterPassword" type="password" autocomplete="current-password" aria-describedby="masterPasswordHint"><button id="masterPasswordToggle" type="button" aria-label="Show master password" aria-pressed="false">Show</button></div><span id="masterPasswordHint" class="hint">This must match the password configured on the Windows desktop. It is checked over HTTPS and is not saved on Android.</span></div><div class="field" style="margin-top:12px"><label for="pairCode">Temporary pairing code</label><input id="pairCode" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="10-digit code from desktop"></div><div class="actions"><button class="primary" id="pairBtn">Unlock and pair</button></div><div id="pairStatus" class="status" style="margin-top:12px">Both the master password and pairing code are required.</div></section>
 <section id="connectionPanel" class="panel connection hidden"><div class="rowhead"><h2>MySQL connection</h2><button id="disconnectBtn" class="danger">Disconnect</button></div><div class="grid"><div class="field"><label for="host">Host (as seen by desktop)</label><input id="host" value="localhost" autocomplete="off"></div><div class="field"><label for="port">Port</label><input id="port" value="3306" inputmode="numeric"></div><div class="field"><label for="user">Username</label><input id="user" autocomplete="username"></div><div class="field"><label for="password">Password (not saved)</label><div class="secret-control"><input id="password" type="password" autocomplete="current-password" aria-describedby="passwordHint"><button id="passwordToggle" type="button" aria-label="Show password" aria-pressed="false">Show</button></div><span id="passwordHint" class="hint">Hidden by default and cleared after a successful connection.</span></div><div class="field wide"><label><input id="tlsVerify" type="checkbox" checked style="width:auto;margin-right:8px"> Require verified TLS to MySQL (recommended)</label><span class="hint">The MySQL server must present a certificate trusted by the desktop system or the CA file below.</span></div><div class="field wide"><label for="tlsCa">MySQL CA certificate path on desktop (optional)</label><input id="tlsCa" autocomplete="off" spellcheck="false" placeholder="C:\\certs\\mysql-ca.pem"><span class="hint">This path is read on the desktop computer, not on the phone.</span></div><div class="field wide"><label for="database">Database (optional)</label><input id="database" autocomplete="off"></div><div class="field wide"><label><input id="autocommit" type="checkbox" checked style="width:auto;margin-right:8px"> Auto-commit each statement</label></div></div><div class="actions"><button class="primary" id="connectBtn">Connect to MySQL</button></div><div class="hint">The desktop computer connects to MySQL. For a local database on that computer, use localhost.</div><div id="dbStatus" class="status" style="margin-top:10px">Not connected</div></section>
-<section id="editorPanel" class="panel editor hidden"><div class="rowhead"><h2>SQL editor</h2><span class="hint">Ctrl/⌘ + Enter to run</span></div><textarea id="sql" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="SQL editor" placeholder="SELECT VERSION();"></textarea><div class="actions"><button id="runBtn" class="primary" disabled>Run SQL</button><button id="formatBtn" disabled>Format SQL</button><button id="clearBtn">Clear</button><button id="historyBackBtn" disabled>Previous</button><button id="historyForwardBtn" disabled>Next</button><span id="historyCount" class="hint">0/50 queries in memory</span><button id="commitBtn" disabled>Commit</button><button id="rollbackBtn" disabled>Rollback</button></div><div class="actions"><select id="templateSelect" aria-label="SQL template"><option value="">Quick SQL template…</option><option value="SELECT VERSION();">Server version</option><option value="SELECT DATABASE();">Current database</option><option value="SHOW DATABASES;">List databases</option><option value="SHOW TABLES;">List tables</option><option value="SELECT NOW();">Current server time</option></select><button id="insertTemplateBtn">Insert template</button></div><div id="queryStatus" class="status" style="margin-top:12px">Ready.</div></section>
+<section id="editorPanel" class="panel editor hidden"><div class="rowhead"><h2>SQL editor</h2><span class="hint">Ctrl/⌘ + Enter to run</span></div><textarea id="sql" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="SQL editor" placeholder="SELECT VERSION();"></textarea><div class="actions"><button id="runBtn" class="primary" disabled>Run SQL</button><button id="formatBtn" disabled>Format SQL</button><button id="explainBtn" disabled>Explain plan</button><button id="schemaBtn" disabled>Schema Explorer</button><button id="clearBtn">Clear</button><button id="historyBackBtn" disabled>Previous</button><button id="historyForwardBtn" disabled>Next</button><span id="historyCount" class="hint">0/50 queries in memory</span><button id="commitBtn" disabled>Commit</button><button id="rollbackBtn" disabled>Rollback</button></div><div class="actions"><select id="templateSelect" aria-label="SQL template"><option value="">Quick SQL template…</option><option value="SELECT VERSION();">Server version</option><option value="SELECT DATABASE();">Current database</option><option value="SHOW DATABASES;">List databases</option><option value="SHOW TABLES;">List tables</option><option value="SELECT NOW();">Current server time</option></select><button id="insertTemplateBtn">Insert template</button></div><div id="queryStatus" class="status" style="margin-top:12px">Ready.</div></section>
+<section id="schemaPanel" class="panel hidden"><div class="rowhead"><h2>Schema Explorer</h2><button id="schemaRefreshBtn">Refresh</button></div><div id="schemaStatus" class="status" style="margin-top:8px">Choose a table to inspect its columns and indexes.</div><div class="field" style="margin-top:10px"><label for="schemaTableSelect">Tables in current database</label><select id="schemaTableSelect"></select></div><div id="schemaColumns" class="table-wrap"><div class="muted" style="padding:12px">No table selected.</div></div><h3 style="font-size:14px;margin:12px 0 6px">Indexes</h3><div id="schemaIndexes" class="table-wrap"><div class="muted" style="padding:12px">No indexes loaded.</div></div></section>
 <section id="resultPanel" class="panel result hidden"><div class="rowhead"><h2>Result</h2><button id="exportBtn" disabled>Export complete CSV</button></div><div id="metrics" class="metrics"></div><div id="resultTable" class="table-wrap" role="region" aria-label="Query results" tabindex="0"><div class="muted" style="padding:12px">Run a query to see results.</div></div></section>
 </main><footer>HTTPS is certificate-pinned between the app and desktop. Use a trusted private network; never expose this service to the public internet.</footer>
 <script>
 (()=>{'use strict';
-const $=id=>document.getElementById(id);let sessionToken='';sessionStorage.removeItem('mysqlIdleMobileSession');let lastResult=false;let connected=false;let queryRunning=false;const queryHistory=[];let historyIndex=0;let historyDraft='';
+const $=id=>document.getElementById(id);let sessionToken='';sessionStorage.removeItem('mysqlIdleMobileSession');let lastResult=false;let connected=false;let queryRunning=false;const queryHistory=[];let historyIndex=0;let historyDraft='';let schemaCache=null;
 function status(id,msg,kind=''){const el=$(id);el.textContent=msg;el.className='status'+(kind?' '+kind:'');}
-function updateActionStates(){$('runBtn').disabled=!connected||queryRunning;$('formatBtn').disabled=!sessionToken||queryRunning;$('commitBtn').disabled=!connected||queryRunning;$('rollbackBtn').disabled=!connected||queryRunning;$('connectBtn').disabled=queryRunning;$('exportBtn').disabled=!lastResult||queryRunning;}
+function updateActionStates(){$('runBtn').disabled=!connected||queryRunning;$('formatBtn').disabled=!sessionToken||queryRunning;$('explainBtn').disabled=!connected||queryRunning;$('schemaBtn').disabled=!connected||queryRunning;$('schemaRefreshBtn').disabled=!connected||queryRunning;$('commitBtn').disabled=!connected||queryRunning;$('rollbackBtn').disabled=!connected||queryRunning;$('connectBtn').disabled=queryRunning;$('exportBtn').disabled=!lastResult||queryRunning;}
 function setConnectedState(value){connected=!!value;updateActionStates();}
-function clearSession(){sessionToken='';sessionStorage.removeItem('mysqlIdleMobileSession');setConnectedState(false);lastResult=false;clearQueryHistory();$('sql').value='';updateActionStates();showApp(false);}
-function showApp(show){$('pairPanel').classList.toggle('hidden',show);$('connectionPanel').classList.toggle('hidden',!show);$('editorPanel').classList.toggle('hidden',!show);$('resultPanel').classList.toggle('hidden',!show);}
+function clearSession(){sessionToken='';sessionStorage.removeItem('mysqlIdleMobileSession');setConnectedState(false);lastResult=false;schemaCache=null;clearQueryHistory();$('sql').value='';updateActionStates();showApp(false);}
+function showApp(show){$('pairPanel').classList.toggle('hidden',show);$('connectionPanel').classList.toggle('hidden',!show);$('editorPanel').classList.toggle('hidden',!show);$('resultPanel').classList.toggle('hidden',!show);if(!show)$('schemaPanel').classList.add('hidden');}
 function updateHistoryControls(){const total=queryHistory.length;$('historyBackBtn').disabled=!total||historyIndex<=0;$('historyForwardBtn').disabled=!total||historyIndex>=total;$('historyCount').textContent=total+'/50 queries in memory';}
 function rememberQuery(sql){if(queryHistory[queryHistory.length-1]!==sql){queryHistory.push(sql);if(queryHistory.length>50)queryHistory.shift();}historyIndex=queryHistory.length;historyDraft='';updateHistoryControls();}
 function moveHistory(direction){if(!queryHistory.length)return;const input=$('sql');if(historyIndex===queryHistory.length)historyDraft=input.value;const next=Math.max(0,Math.min(queryHistory.length,historyIndex+direction));if(next===historyIndex)return;historyIndex=next;input.value=historyIndex===queryHistory.length?historyDraft:queryHistory[historyIndex];input.focus();input.setSelectionRange(input.value.length,input.value.length);updateHistoryControls();}
@@ -93,13 +99,18 @@ $('masterPasswordToggle').onclick=()=>{const reveal=$('masterPassword').type==='
 $('pairBtn').onclick=async()=>{const btn=$('pairBtn');btn.disabled=true;try{const r=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('pairCode').value.trim(),masterPassword:$('masterPassword').value})});const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'Pairing failed');sessionToken=j.token;$('masterPassword').value='';$('pairCode').value='';showApp(true);status('dbStatus','Not connected');$('connectionBadge').textContent='Unlocked · not connected';status('pairStatus','Master password verified. Device paired.','good');updateActionStates();}catch(e){$('masterPassword').value='';status('pairStatus',e.message,'bad')}finally{btn.disabled=false}};
 $('connectBtn').onclick=async()=>{const b=$('connectBtn');b.disabled=true;status('dbStatus','Connecting…');try{const r=await api('/api/connect',{host:$('host').value.trim(),port:$('port').value.trim(),user:$('user').value,password:$('password').value,database:$('database').value.trim(),autocommit:$('autocommit').checked,tlsVerify:$('tlsVerify').checked,sslCa:$('tlsCa').value.trim()});setConnectedState(true);lastResult=false;$('resultPanel').classList.add('hidden');$('resultTable').textContent='Run a query to see results.';status('dbStatus','Connected to '+r.serverVersion,'good');$('connectionBadge').textContent='Connected · '+(r.database||'no database');$('password').value='';updateActionStates();}catch(e){status('dbStatus',e.message+(connected?' The previous connection is still active.':''),'bad');}finally{b.disabled=false;updateActionStates()}};
 async function governedQuery(sql){try{return await api('/api/query',{sql})}catch(e){if(!e.approval_required||!e.approvalToken)throw e;const promptText='Feature Governance flagged '+(e.category||'high-impact')+' SQL ('+(e.risk||'high')+' risk).\n\n'+(e.reason||'This statement may cause significant changes.')+'\n\nApprove this exact statement once?';if(!window.confirm(promptText))throw new Error('Cancelled by Feature Governance.');return api('/api/query',{sql,approvalToken:e.approvalToken})}}
+$('explainBtn').onclick=async()=>{const sql=$('sql').value.trim();if(!sql){status('queryStatus','Enter a SELECT statement to explain first.');return}queryRunning=true;lastResult=false;updateActionStates();status('queryStatus','Generating estimated query plan…');try{const r=await api('/api/explain',{sql});const p=r.analysis||{},summary=p.summary||{};const rows=(p.tables||[]).map(t=>[t.table,t.access_type,t.key||'—',(t.rows??'—'),(t.filtered??'—')]);$('resultPanel').classList.remove('hidden');$('metrics').replaceChildren();[['Tables',summary.table_count||0],['Scans',summary.full_scan_count||0],['Est. rows',summary.estimated_rows||0],['Plan time',(r.elapsed||0).toFixed(3)+' s']].forEach(([k,v])=>{const span=document.createElement('span'),strong=document.createElement('strong');strong.textContent=k+': ';span.append(strong,document.createTextNode(String(v)));$('metrics').append(span)});renderTable(['Table','Access','Index','Est. rows','Filtered %'],rows);const warnings=p.warnings||[];status('queryStatus','Estimated plan ready; SELECT was not executed.'+(warnings.length?' '+warnings.join(' '):' No common scan/sort warning detected.'),warnings.length?'bad':'good')}catch(e){status('queryStatus',e.message,'bad')}finally{queryRunning=false;updateActionStates()}};
+function renderSchema(snapshot){schemaCache=snapshot;const select=$('schemaTableSelect');select.replaceChildren();(snapshot.tables||[]).forEach(t=>{const option=document.createElement('option');option.value=t.name;option.textContent=t.name;select.append(option)});$('schemaPanel').classList.remove('hidden');status('schemaStatus',snapshot.database+': '+(snapshot.tables||[]).length+' table(s)'+(snapshot.truncated?' · metadata result is capped':''),'good');select.onchange=renderSchemaDetails;if(select.options.length){select.selectedIndex=0;renderSchemaDetails()}else{renderTable(['Column','Type','Nullable','Key','Default','Extra'],[],'schemaColumns');renderTable(['Index','Unique','Columns','Type'],[],'schemaIndexes')}}
+function renderSchemaDetails(){if(!schemaCache)return;const name=$('schemaTableSelect').value;const columns=(schemaCache.columns||{})[name]||[];const indexes=(schemaCache.indexes||{})[name]||[];renderTable(['Column','Type','Nullable','Key','Default','Extra'],columns.map(c=>[c.name,c.type,c.nullable,c.key,c.default,c.extra]),'schemaColumns');renderTable(['Index','Unique','Columns','Type'],indexes.map(i=>[i.name,i.unique?'Yes':'No',(i.columns||[]).join(', '),i.type]),'schemaIndexes')}
+async function loadSchema(){if(!connected)return;const b=$('schemaBtn');b.disabled=true;status('schemaStatus','Loading tables, columns and indexes…');try{const r=await api('/api/schema',{},'GET');renderSchema(r)}catch(e){status('schemaStatus',e.message,'bad')}finally{updateActionStates()}}
+$('schemaBtn').onclick=()=>{if($('schemaPanel').classList.contains('hidden'))loadSchema();else $('schemaPanel').classList.add('hidden')};$('schemaRefreshBtn').onclick=loadSchema;
 $('formatBtn').onclick=async()=>{const sql=$('sql').value;if(!sql.trim()){status('queryStatus','Enter SQL to format first.');return}const btn=$('formatBtn');btn.disabled=true;status('queryStatus','Formatting SQL…');try{const r=await api('/api/format',{sql});$('sql').value=r.formatted;$('sql').focus();status('queryStatus','SQL formatted. Review it before running.','good')}catch(e){status('queryStatus',e.message,'bad')}finally{updateActionStates()}};
  $('runBtn').onclick=async()=>{const sql=$('sql').value.trim();if(!sql){status('queryStatus','Enter a SQL statement first.');return}rememberQuery(sql);queryRunning=true;updateActionStates();lastResult=false;updateActionStates();status('queryStatus','Running query…');$('metrics').replaceChildren();$('resultTable').textContent='Query running…';$('resultPanel').classList.remove('hidden');try{const r=await governedQuery(sql);status('queryStatus',r.message||'Query completed.','good');if(r.database!==undefined)$('connectionBadge').textContent='Connected · '+(r.database||'no database');$('metrics').replaceChildren();[['Rows',r.rowCount],['Time',r.elapsed.toFixed(3)+' s'],['Mode',r.hasResult?'result set':'statement']].forEach(([k,v])=>{const span=document.createElement('span');const strong=document.createElement('strong');strong.textContent=k+': ';span.append(strong,document.createTextNode(String(v)));$('metrics').append(span)});renderTable(r.columns||[],r.preview||[]);lastResult=!!r.hasResult;$('resultPanel').classList.remove('hidden');if(r.truncated||r.truncatedColumns){const notes=[];if(r.truncated)notes.push(`first ${r.preview.length} rows of ${r.rowCount}`);if(r.truncatedColumns)notes.push(`first ${r.columns.length} of ${r.totalColumns} columns`);status('queryStatus',`Preview limited to ${notes.join(' and ')}. Export contains the complete result.`,'good');}}catch(e){status('queryStatus',e.message,'bad')}finally{queryRunning=false;updateActionStates()}};
-function renderTable(columns,rows){const wrap=$('resultTable');wrap.replaceChildren();if(!columns.length){wrap.textContent='Statement completed without a result set.';return}const table=document.createElement('table'),thead=document.createElement('thead'),hr=document.createElement('tr');columns.forEach(c=>{const th=document.createElement('th');th.scope='col';th.textContent=c;hr.append(th)});thead.append(hr);table.append(thead);const body=document.createElement('tbody');rows.forEach(row=>{const tr=document.createElement('tr');row.forEach(v=>{const td=document.createElement('td');if(v===null){td.textContent='NULL';td.className='null'}else td.textContent=String(v);tr.append(td)});body.append(tr)});table.append(body);wrap.append(table);if(!rows.length){const p=document.createElement('div');p.className='muted';p.style.padding='12px';p.textContent='Empty result set.';wrap.append(p)}}
+function renderTable(columns,rows,targetId='resultTable'){const wrap=$(targetId);wrap.replaceChildren();if(!columns.length){wrap.textContent='Statement completed without a result set.';return}const table=document.createElement('table'),thead=document.createElement('thead'),hr=document.createElement('tr');columns.forEach(c=>{const th=document.createElement('th');th.scope='col';th.textContent=c;hr.append(th)});thead.append(hr);table.append(thead);const body=document.createElement('tbody');rows.forEach(row=>{const tr=document.createElement('tr');row.forEach(v=>{const td=document.createElement('td');if(v===null){td.textContent='NULL';td.className='null'}else td.textContent=String(v);tr.append(td)});body.append(tr)});table.append(body);wrap.append(table);if(!rows.length){const p=document.createElement('div');p.className='muted';p.style.padding='12px';p.textContent='Empty result set.';wrap.append(p)}}
 $('exportBtn').onclick=async()=>{try{const response=await fetch('/api/export',{headers:{Authorization:'Bearer '+sessionToken}});if(response.status===401){clearSession();throw new Error('Pairing expired. Pair again.')}if(!response.ok){let message='Export unavailable ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}throw new Error(message)}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='mysql_idle_result.csv';document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){status('queryStatus',e.message,'bad')}};
 async function txn(action){try{const r=await api('/api/transaction',{action});status('queryStatus',r.message,'good')}catch(e){status('queryStatus',e.message,'bad')}}
 $('commitBtn').onclick=()=>txn('commit');$('rollbackBtn').onclick=()=>txn('rollback');
-$('disconnectBtn').onclick=async()=>{try{await api('/api/disconnect',{});setConnectedState(false);status('dbStatus','Disconnected');$('connectionBadge').textContent='Paired · not connected';lastResult=false;clearQueryHistory();$('sql').value='';updateActionStates();$('resultPanel').classList.add('hidden')}catch(e){status('dbStatus',e.message,'bad')}};
+$('disconnectBtn').onclick=async()=>{try{await api('/api/disconnect',{});setConnectedState(false);status('dbStatus','Disconnected');$('connectionBadge').textContent='Paired · not connected';lastResult=false;schemaCache=null;$('schemaPanel').classList.add('hidden');clearQueryHistory();$('sql').value='';updateActionStates();$('resultPanel').classList.add('hidden')}catch(e){status('dbStatus',e.message,'bad')}};
 $('clearBtn').onclick=()=>{$('sql').value='';historyIndex=queryHistory.length;historyDraft='';updateHistoryControls();$('sql').focus()};$('historyBackBtn').onclick=()=>moveHistory(-1);$('historyForwardBtn').onclick=()=>moveHistory(1);$('insertTemplateBtn').onclick=()=>{const value=$('templateSelect').value;if(!value){status('queryStatus','Choose a template first.');return}const input=$('sql');input.value=(input.value.trim()?input.value+'\n':'')+value;input.focus();input.setSelectionRange(input.value.length,input.value.length);status('queryStatus','Template inserted. Review it before running.','good')};$('sql').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('runBtn').click()}});
 updateHistoryControls();if(sessionToken){api('/api/state',{},'GET').then(r=>{showApp(true);setConnectedState(!!r.connected);if(r.connected){$('connectionBadge').textContent='Connected · '+(r.database||'no database');status('dbStatus','Connected to '+r.serverVersion,'good')}else{$('connectionBadge').textContent='Paired · not connected'}updateActionStates()}).catch(()=>clearSession())}else{showApp(false);updateActionStates()}
 })();</script></body></html>'''
@@ -445,6 +456,12 @@ class MobileCompanionServer:
                     html = MOBILE_HTML.replace("<script>", f'<script nonce="{nonce}">', 1)
                     body = html.encode("utf-8")
                     self._send_bytes(200, body, "text/html; charset=utf-8", script_nonce=nonce)
+                elif path == "/api/schema":
+                    try:
+                        s = self._session()
+                        self._schema(s)
+                    except PermissionError as exc:
+                        self._json(401, {"ok": False, "error": str(exc)})
                 elif path == "/api/state":
                     try:
                         s = self._session()
@@ -509,6 +526,8 @@ class MobileCompanionServer:
                     self._query(session, data)
                 elif path == "/api/format":
                     self._format_sql(session, data)
+                elif path == "/api/explain":
+                    self._explain(session, data)
                 elif path == "/api/transaction":
                     self._transaction(session, data)
                 elif path == "/api/disconnect":
@@ -623,6 +642,71 @@ class MobileCompanionServer:
                     self._json(413, {"ok": False, "error": "SQL statement exceeds the 256 KiB limit."})
                     return
                 self._json(200, {"ok": True, "formatted": format_sql(sql)})
+
+            def _schema(self, session):
+                """Return a bounded schema snapshot for the active database only."""
+                with session.lock:
+                    if session.conn is None:
+                        self._json(400, {"ok": False, "error": "Connect to MySQL first."})
+                        return
+                    database = session.current_db
+                    if not database:
+                        self._json(400, {"ok": False, "error": "Select a database first, then refresh the schema."})
+                        return
+                    try:
+                        with session.conn.cursor() as cur:
+                            cur.execute(
+                                "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_ROWS "
+                                "FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s "
+                                "ORDER BY TABLE_NAME LIMIT %s",
+                                (database, MAX_SCHEMA_TABLES + 1),
+                            )
+                            tables = cur.fetchall()
+                            cur.execute(
+                                "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, "
+                                "COLUMN_KEY, COLUMN_DEFAULT, EXTRA FROM information_schema.COLUMNS "
+                                "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT %s",
+                                (database, MAX_SCHEMA_COLUMNS + 1),
+                            )
+                            columns = cur.fetchall()
+                            cur.execute(
+                                "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, "
+                                "COLUMN_NAME, INDEX_TYPE FROM information_schema.STATISTICS "
+                                "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX LIMIT %s",
+                                (database, MAX_SCHEMA_INDEX_ROWS + 1),
+                            )
+                            indexes = cur.fetchall()
+                        snapshot = build_schema_snapshot(database, tables, columns, indexes)
+                        self._json(200, {"ok": True, **snapshot})
+                    except Exception as exc:
+                        self._json(400, {"ok": False, "error": _database_error(exc)})
+
+            def _explain(self, session, data):
+                """Return an estimated plan for a single SELECT; never execute the SELECT."""
+                try:
+                    explain_sql = build_explain_sql(data.get("sql"))
+                except QueryIntelligenceError as exc:
+                    self._json(400, {"ok": False, "error": str(exc)})
+                    return
+                started = time.perf_counter()
+                with session.lock:
+                    if session.conn is None:
+                        self._json(400, {"ok": False, "error": "Connect to MySQL first."})
+                        return
+                    try:
+                        with session.conn.cursor() as cur:
+                            cur.execute(explain_sql)
+                            row = cur.fetchone()
+                        if not row:
+                            raise QueryIntelligenceError("The server returned an empty EXPLAIN plan.")
+                        analysis = summarize_explain_json(row[0])
+                        elapsed = time.perf_counter() - started
+                        self._json(200, {
+                            "ok": True, "analysis": analysis, "elapsed": elapsed,
+                            "message": "Estimated query plan generated; the SELECT was not executed.",
+                        })
+                    except Exception as exc:
+                        self._json(400, {"ok": False, "error": _database_error(exc)})
 
             def _query(self, session, data):
                 sql = data.get("sql")

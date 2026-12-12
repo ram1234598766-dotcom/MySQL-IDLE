@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mysql-idle"
-version = "3.0.0"
+version = "3.1.0"
 description = "A desktop SQL workspace for MySQL and MariaDB with an optional authenticated Android companion."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -49,7 +49,7 @@ Repository = "https://github.com/ram1234598766-dotcom/MySQL-IDLE"
 Issues = "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues"
 
 [tool.setuptools]
-py-modules = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth", "sql_formatter"]
+py-modules = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth", "sql_formatter", "query_intelligence"]
 include-package-data = true
 
 [tool.pytest.ini_options]

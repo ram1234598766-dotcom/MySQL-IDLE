@@ -54,6 +54,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sql_formatter import format_sql
+from query_intelligence import (
+    MAX_SCHEMA_TABLES, MAX_SCHEMA_COLUMNS, MAX_SCHEMA_INDEX_ROWS,
+    QueryIntelligenceError, build_explain_sql, build_schema_snapshot,
+    summarize_explain_json,
+)
 from feature_governor import APPROVAL_TTL_SECONDS, FeatureGovernor
 from password_auth import (
     MIN_PASSWORD_LENGTH as MIN_MASTER_PASSWORD_LENGTH,
@@ -70,7 +75,7 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
     PYMYSQL_IMPORT_ERROR = _pymysql_exc
 
 APP_NAME = "MySQL IDLE"
-APP_VERSION = "3.0"
+APP_VERSION = "3.1"
 
 
 def _resource_path(relative_path):
@@ -206,6 +211,7 @@ Keys:
   Up / Down       command history        Alt+P / Alt+N  (same)
   Tab             autocomplete keywords, databases, tables and columns
   Ctrl+Shift+F    format the editable SQL input
+  Ctrl+Shift+E    explain the current SELECT query (estimated plan only)
   Esc             clear the current line
   Ctrl+N          connect                Ctrl+S  save shell log
   F5              run a .sql script      F6      show last result in a grid
@@ -927,6 +933,10 @@ class DatabaseWorker(threading.Thread):
                     self._transaction(payload)
                 elif kind == "refresh":
                     self._refresh_state()
+                elif kind == "explain":
+                    self._explain_query(payload)
+                elif kind == "schema":
+                    self._load_schema_snapshot()
             except Exception as exc:
                 logging.exception("Database worker operation %s failed", kind)
                 self.output(fmt_error(exc) + "\n", "error")
@@ -1090,6 +1100,56 @@ class DatabaseWorker(threading.Thread):
         except Exception as exc:
             self.output(f"Could not refresh autocomplete metadata: {fmt_error(exc)}\n", "info")
         self._emit_connection_state()
+
+    def _explain_query(self, payload):
+        """Run EXPLAIN only; the user's SELECT is never executed by this action."""
+        if self.conn is None:
+            self.output("Not connected. Use File > Connect... (Ctrl+N).\n", "error")
+            return
+        sql = payload.get("sql", "") if isinstance(payload, dict) else str(payload or "")
+        explain_sql = build_explain_sql(sql)
+        started = time.perf_counter()
+        with self.conn.cursor() as cur:
+            cur.execute(explain_sql)
+            row = cur.fetchone()
+        if not row:
+            raise QueryIntelligenceError("The server returned an empty EXPLAIN plan.")
+        analysis = summarize_explain_json(row[0])
+        self.emit("explain_result", analysis, time.perf_counter() - started, sql)
+
+    def _load_schema_snapshot(self):
+        """Read a bounded metadata snapshot from information_schema."""
+        if self.conn is None:
+            self.output("Not connected. Use File > Connect... (Ctrl+N).\n", "error")
+            return
+        database = self.current_db
+        if not database:
+            self.output("Select a database first, then open Schema Explorer.\n", "info")
+            return
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_ROWS "
+                "FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s "
+                "ORDER BY TABLE_NAME LIMIT %s",
+                (database, MAX_SCHEMA_TABLES + 1),
+            )
+            tables = cur.fetchall()
+            cur.execute(
+                "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, "
+                "COLUMN_KEY, COLUMN_DEFAULT, EXTRA FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT %s",
+                (database, MAX_SCHEMA_COLUMNS + 1),
+            )
+            columns = cur.fetchall()
+            cur.execute(
+                "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, "
+                "COLUMN_NAME, INDEX_TYPE FROM information_schema.STATISTICS "
+                "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX LIMIT %s",
+                (database, MAX_SCHEMA_INDEX_ROWS + 1),
+            )
+            indexes = cur.fetchall()
+        snapshot = build_schema_snapshot(database, tables, columns, indexes)
+        self.emit("schema_result", snapshot)
 
     def _run_query_batch(self, statements, stop_on_error=False, echo=False, script_name=None,
                          approved_statements=None):
@@ -1404,6 +1464,8 @@ class MySQLIDLE:
         db_m.add_command(label="Use Database...", command=self.menu_use_database)
         db_m.add_command(label="Show Tables", command=lambda: self.inject("SHOW TABLES;"))
         db_m.add_command(label="Describe Table...", command=self.menu_describe_table)
+        db_m.add_command(label="Schema Explorer...", command=self.show_schema_explorer)
+        db_m.add_command(label="Explain Current SELECT...", accelerator="Ctrl+Shift+E", command=self.explain_current_query)
         db_m.add_command(label="Show Processlist", command=lambda: self.inject("SHOW FULL PROCESSLIST;"))
         db_m.add_command(label="Server Info", command=lambda: self.inject(
             "SELECT VERSION() AS version, DATABASE() AS `database`, USER() AS user, "
@@ -1556,6 +1618,7 @@ class MySQLIDLE:
             "<Control-q>": self.on_close,
             "<Control-l>": self.clear_shell,
             "<Control-Shift-f>": self.format_sql_input,
+            "<Control-Shift-e>": self.explain_current_query,
             "<Control-Break>": self.cancel_query,
             "<F5>": self.run_script,
             "<F6>": self.show_grid,
@@ -1941,6 +2004,11 @@ class MySQLIDLE:
                         self._pending_startup_connect_error = message
                     else:
                         self.with_output(lambda message=message, tag=tag: self.write(message, tag))
+                elif kind == "explain_result":
+                    analysis, elapsed, sql = event[1:]
+                    self.show_explain_report(analysis, elapsed, sql)
+                elif kind == "schema_result":
+                    self.show_schema_window(event[1])
                 elif kind == "result":
                     columns, preview, row_count, elapsed, path = event[1:]
                     previous = self.last_result
@@ -2127,6 +2195,199 @@ class MySQLIDLE:
         name = simpledialog.askstring("Describe Table", "Table name:", parent=self.root)
         if name and name.strip():
             self.inject(f"DESCRIBE {quote_ident(name)};")
+
+    def explain_current_query(self):
+        """Explain the editable SELECT without running the SELECT itself."""
+        sql = self.text.get("input_start", "end-1c").strip()
+        try:
+            build_explain_sql(sql)
+        except QueryIntelligenceError as exc:
+            messagebox.showwarning("Explain Query", str(exc), parent=self.root)
+            return
+        self._queue_job("explain", {"sql": sql})
+
+    def show_explain_report(self, analysis, elapsed, sql):
+        win = tk.Toplevel(self.root)
+        win.title("Query plan - estimated EXPLAIN")
+        win.geometry("900x560")
+        win.minsize(680, 420)
+        outer = ttk.Frame(win, padding=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        summary = analysis.get("summary", {})
+        ttk.Label(
+            outer,
+            text=(f"{summary.get('table_count', 0)} table(s) · "
+                  f"{summary.get('full_scan_count', 0)} full/index scan(s) · "
+                  f"~{summary.get('estimated_rows', 0):,} estimated rows · "
+                  f"{elapsed:.3f}s to obtain plan"),
+            font=("Segoe UI", 10, "bold"),
+        ).pack(anchor="w", pady=(0, 10))
+        table_frame = ttk.LabelFrame(outer, text="Table access paths", padding=8)
+        table_frame.pack(fill=tk.BOTH, expand=True)
+        cols = ("access", "index", "possible", "rows", "filtered")
+        tree = ttk.Treeview(table_frame, columns=cols, show="tree headings", height=10)
+        tree.heading("#0", text="Table")
+        tree.column("#0", width=190, stretch=True)
+        for column, label, width in (
+            ("access", "Access", 90), ("index", "Chosen index", 150),
+            ("possible", "Candidate indexes", 190), ("rows", "Est. rows", 100),
+            ("filtered", "Filtered %", 90),
+        ):
+            tree.heading(column, text=label)
+            tree.column(column, width=width, stretch=True)
+        yscroll = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=tree.yview)
+        tree.configure(yscrollcommand=yscroll.set)
+        yscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        tree.pack(fill=tk.BOTH, expand=True)
+        for item in analysis.get("tables", []):
+            tree.insert("", tk.END, text=item.get("table", ""),
+                        values=(item.get("access_type", ""), item.get("key") or "—",
+                                ", ".join(item.get("possible_keys", [])) or "—",
+                                item.get("rows") if item.get("rows") is not None else "—",
+                                item.get("filtered") if item.get("filtered") is not None else "—"))
+        warning_frame = ttk.LabelFrame(outer, text="Tuning signals (review, not automatic fixes)", padding=8)
+        warning_frame.pack(fill=tk.X, pady=(10, 8))
+        warnings = analysis.get("warnings", [])
+        if warnings:
+            for warning in warnings:
+                ttk.Label(warning_frame, text="• " + warning, wraplength=820).pack(anchor="w", pady=2)
+        else:
+            ttk.Label(warning_frame, text="No common full-scan, filesort, or temporary-table warning was detected.").pack(anchor="w")
+        actions = ttk.Frame(outer)
+        actions.pack(fill=tk.X)
+        def copy_plan():
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(analysis.get("raw_json", ""))
+                self.hint_var.set("EXPLAIN JSON copied to clipboard")
+            except tk.TclError:
+                pass
+        ttk.Button(actions, text="Copy plan JSON", command=copy_plan).pack(side=tk.LEFT)
+        ttk.Button(actions, text="Close", command=win.destroy).pack(side=tk.RIGHT)
+
+    def show_schema_explorer(self):
+        if not self.connected:
+            messagebox.showinfo("Schema Explorer", "Connect to a MySQL database first.", parent=self.root)
+            return
+        if not self.current_db:
+            messagebox.showinfo("Schema Explorer", "Select a database first, then open Schema Explorer.", parent=self.root)
+            return
+        self._queue_job("schema")
+
+    def show_schema_window(self, snapshot):
+        win = tk.Toplevel(self.root)
+        win.title(f"Schema Explorer - {snapshot.get('database', '')}")
+        win.geometry("960x620")
+        win.minsize(720, 460)
+        outer = ttk.Frame(win, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+        header = ttk.Frame(outer)
+        header.pack(fill=tk.X)
+        ttk.Label(header, text=f"Database: {snapshot.get('database', '')}",
+                  font=("Segoe UI", 11, "bold")).pack(side=tk.LEFT)
+        if snapshot.get("truncated"):
+            ttk.Label(header, text="Metadata limit reached; narrow the database or search.",
+                      foreground="#9A6700").pack(side=tk.RIGHT)
+        search_var = tk.StringVar()
+        search_bar = ttk.Frame(outer)
+        search_bar.pack(fill=tk.X, pady=(10, 8))
+        ttk.Label(search_bar, text="Filter tables, columns or indexes:").pack(side=tk.LEFT)
+        search = ttk.Entry(search_bar, textvariable=search_var)
+        search.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 8))
+        refresh = ttk.Button(search_bar, text="Refresh", command=lambda: (win.destroy(), self.show_schema_explorer()))
+        refresh.pack(side=tk.RIGHT)
+        frame = ttk.Frame(outer)
+        frame.pack(fill=tk.BOTH, expand=True)
+        columns = ("kind", "type", "nullable", "key", "extra")
+        tree = ttk.Treeview(frame, columns=columns, show="tree headings")
+        tree.heading("#0", text="Table / column")
+        tree.heading("kind", text="Object")
+        tree.heading("type", text="Data type")
+        tree.heading("nullable", text="Nullable")
+        tree.heading("key", text="Key")
+        tree.heading("extra", text="Extra / indexes")
+        tree.column("#0", width=230, stretch=True)
+        tree.column("kind", width=90, stretch=False)
+        tree.column("type", width=180, stretch=True)
+        tree.column("nullable", width=80, stretch=False)
+        tree.column("key", width=70, stretch=False)
+        tree.column("extra", width=220, stretch=True)
+        yscroll = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=tree.yview)
+        xscroll = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, command=tree.xview)
+        tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        xscroll.pack(side=tk.BOTTOM, fill=tk.X)
+        yscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        tree.pack(fill=tk.BOTH, expand=True)
+        table_nodes = {}
+
+        def populate(*_):
+            tree.delete(*tree.get_children(""))
+            table_nodes.clear()
+            needle = search_var.get().casefold().strip()
+            for table in snapshot.get("tables", []):
+                name = table["name"]
+                table_columns = snapshot.get("columns", {}).get(name, [])
+                table_indexes = snapshot.get("indexes", {}).get(name, [])
+                child_match = any(needle in item["name"].casefold() for item in table_columns) if needle else False
+                index_match = any(needle in item["name"].casefold() for item in table_indexes) if needle else False
+                if needle and needle not in name.casefold() and not child_match and not index_match:
+                    continue
+                info = f"{table.get('engine') or '—'} · ~{table.get('rows') if table.get('rows') is not None else '—'} rows"
+                node = tree.insert("", tk.END, text=name,
+                                   values=("TABLE", table.get("type") or "", "", "", info),
+                                   open=bool(needle and (child_match or index_match)))
+                table_nodes[node] = name
+                for column in table_columns:
+                    if needle and needle not in name.casefold() and needle not in column["name"].casefold() and not index_match:
+                        continue
+                    tree.insert(node, tk.END, text=column["name"],
+                                values=("COLUMN", column.get("type") or "",
+                                        column.get("nullable") or "", column.get("key") or "",
+                                        column.get("extra") or ""))
+                for index in table_indexes:
+                    if needle and needle not in name.casefold() and needle not in index.get("name", "").casefold() and not child_match:
+                        continue
+                    label = ", ".join(index.get("columns", []))
+                    uniqueness = "UNIQUE" if index.get("unique") else "NON-UNIQUE"
+                    tree.insert(node, tk.END, text=index.get("name", ""),
+                                values=("INDEX", index.get("type") or "", "", "",
+                                        f"{uniqueness} · {label}"))
+
+        def selected_table():
+            selected = tree.selection()
+            if not selected:
+                return None
+            node = selected[0]
+            parent = tree.parent(node)
+            return table_nodes.get(node) or table_nodes.get(parent)
+
+        def describe_selected():
+            name = selected_table()
+            if not name:
+                messagebox.showinfo("Schema Explorer", "Select a table or one of its columns.", parent=win)
+                return
+            tick = chr(96)
+            quoted = tick + name.replace(tick, tick + tick) + tick
+            self.inject(f"DESCRIBE {quoted};")
+
+        def preview_selected():
+            name = selected_table()
+            if not name:
+                messagebox.showinfo("Schema Explorer", "Select a table or one of its columns.", parent=win)
+                return
+            tick = chr(96)
+            database = str(snapshot.get("database", "")).replace(tick, tick + tick)
+            table_name = name.replace(tick, tick + tick)
+            self.inject(f"SELECT * FROM {tick}{database}{tick}.{tick}{table_name}{tick} LIMIT 100;")
+
+        tree.bind("<Double-1>", lambda _event: describe_selected())
+        search_var.trace_add("write", populate)
+        populate()
+        actions = ttk.Frame(outer)
+        actions.pack(fill=tk.X, pady=(10, 0))
+        ttk.Label(actions, text=f"{len(snapshot.get('tables', []))} table(s) loaded").pack(side=tk.LEFT)
+        ttk.Button(actions, text="Describe selected", command=describe_selected).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(actions, text="Preview 100 rows", command=preview_selected).pack(side=tk.RIGHT)
 
     def report_callback_exception(self, exc_type, exc_value, exc_traceback):
         logging.error("Unhandled user-interface callback exception", exc_info=(exc_type, exc_value, exc_traceback))

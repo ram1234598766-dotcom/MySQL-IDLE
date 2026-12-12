@@ -33,6 +33,8 @@ class FakeCursor:
         self.description = None
         self.rowcount = -1
         self.offset = 0
+        self.rows = []
+        self.one = ("demo",)
 
     def __enter__(self):
         return self
@@ -40,8 +42,27 @@ class FakeCursor:
     def __exit__(self, *args):
         return False
 
-    def execute(self, sql):
-        if sql.strip().lower().startswith("select synthetic"):
+    def execute(self, sql, args=None):
+        normalized = sql.strip().lower()
+        self.rows = []
+        if normalized.startswith("explain format=json select"):
+            self.one = (json.dumps({"query_block": {"table": {
+                "table_name": "users", "access_type": "ALL",
+                "rows_examined_per_scan": 2500, "possible_keys": ["idx_users_id"],
+            }}}),)
+            self.description = (("EXPLAIN",),)
+        elif "from information_schema.tables" in normalized:
+            self.rows = [("users", "BASE TABLE", "InnoDB", 12)]
+            self.description = (("TABLE_NAME",),)
+        elif "from information_schema.columns" in normalized:
+            self.rows = [("users", "id", "bigint", "NO", "PRI", None, "auto_increment"),
+                         ("users", "email", "varchar(255)", "NO", "UNI", None, "")]
+            self.description = (("TABLE_NAME",),)
+        elif "from information_schema.statistics" in normalized:
+            self.rows = [("users", "PRIMARY", 0, 1, "id", "BTREE"),
+                         ("users", "idx_email", 0, 1, "email", "BTREE")]
+            self.description = (("TABLE_NAME",),)
+        elif normalized.startswith("select synthetic"):
             self.description = (("id",), ("payload",))
             self.offset = 0
         elif sql.strip().lower().startswith("select wide"):
@@ -53,7 +74,13 @@ class FakeCursor:
             self.description = None
             self.rowcount = 1
 
+    def fetchall(self):
+        return list(self.rows)
+
     def fetchmany(self, size):
+        if self.rows:
+            batch, self.rows = self.rows[:size], self.rows[size:]
+            return batch
         if self.description and self.description[0][0] == "id":
             start = self.offset
             stop = min(start + size, 1100)
@@ -65,7 +92,7 @@ class FakeCursor:
         return []
 
     def fetchone(self):
-        return ("demo",)
+        return self.one
 
 
 class FakeConnection:
@@ -153,6 +180,10 @@ class MobileCompanionHTTPTests(unittest.TestCase):
             self.assertIn("Run SQL", body)
             self.assertIn('id="formatBtn"', body)
             self.assertIn("api('/api/format',{sql})", body)
+            self.assertIn('id="explainBtn"', body)
+            self.assertIn('id="schemaBtn"', body)
+            self.assertIn("api('/api/explain',{sql})", body)
+            self.assertIn("api('/api/schema',{},'GET')", body)
 
     def test_sql_format_endpoint_requires_pairing_and_preserves_literals(self):
         with self.assertRaises(HTTPError) as err:
@@ -170,6 +201,52 @@ class MobileCompanionHTTPTests(unittest.TestCase):
         self.assertIn("= 'FROM  text'", result["formatted"])
         self.assertIn("AND active = 1", result["formatted"])
 
+    def test_explain_endpoint_is_authenticated_read_only_and_returns_plan_analysis(self):
+        with self.assertRaises(HTTPError) as err:
+            self.request_json("/api/explain", {"sql": "SELECT 1"})
+        self.assertEqual(err.exception.code, 401)
+
+        original_connect = mobile_companion.pymysql.connect
+        mobile_companion.pymysql.connect = lambda **kwargs: FakeConnection()
+        token = self.pair()
+        try:
+            self.request_json("/api/connect", {
+                "host": "localhost", "port": 3306, "user": "tester", "database": "demo",
+            }, token=token)
+            status, result = self.request_json("/api/explain", {"sql": "SELECT * FROM users"}, token=token)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["analysis"]["tables"][0]["table"], "users")
+            self.assertEqual(result["analysis"]["summary"]["full_scan_count"], 1)
+            self.assertIn("not executed", result["message"])
+            with self.assertRaises(HTTPError) as err:
+                self.request_json("/api/explain", {"sql": "DROP TABLE users"}, token=token)
+            self.assertEqual(err.exception.code, 400)
+            with self.assertRaises(HTTPError) as err:
+                self.request_json("/api/explain", {"sql": "SELECT 1; SELECT 2"}, token=token)
+            self.assertEqual(err.exception.code, 400)
+        finally:
+            mobile_companion.pymysql.connect = original_connect
+
+    def test_schema_endpoint_is_authenticated_and_returns_bounded_metadata(self):
+        with self.assertRaises(HTTPError) as err:
+            self.request_json("/api/schema", method="GET")
+        self.assertEqual(err.exception.code, 401)
+
+        original_connect = mobile_companion.pymysql.connect
+        mobile_companion.pymysql.connect = lambda **kwargs: FakeConnection()
+        token = self.pair()
+        try:
+            self.request_json("/api/connect", {
+                "host": "localhost", "port": 3306, "user": "tester", "database": "demo",
+            }, token=token)
+            status, schema = self.request_json("/api/schema", token=token, method="GET")
+            self.assertEqual(status, 200)
+            self.assertEqual(schema["database"], "demo")
+            self.assertEqual(schema["tables"][0]["name"], "users")
+            self.assertEqual(schema["columns"]["users"][0]["name"], "id")
+            self.assertEqual(len(schema["indexes"]["users"]), 2)
+        finally:
+            mobile_companion.pymysql.connect = original_connect
     def test_sql_format_endpoint_enforces_the_shared_sql_size_limit(self):
         token = self.pair()
         with self.assertRaises(HTTPError) as err:

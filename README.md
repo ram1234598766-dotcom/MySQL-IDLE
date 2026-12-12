@@ -1,6 +1,6 @@
-# MySQL IDLE 3.0
+# MySQL IDLE 3.1
 
-**A desktop SQL workspace for MySQL and MariaDB, with an optional authenticated Android companion.**
+**An advanced desktop SQL workspace for MySQL and MariaDB, with an optional authenticated Android companion.**
 
 MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and running SQL, inspecting query results, running `.sql` scripts, and exporting result sets. Its optional mobile companion lets a paired Android device use a responsive SQL workspace through an HTTPS service hosted by the Windows desktop.
 
@@ -35,11 +35,15 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 
 ## Features
 
+This release adds a bounded Schema Explorer and read-only query-plan diagnostics to both Windows and the paired Android workspace. EXPLAIN is restricted to a single SELECT/SELECT-based CTE and rejects mutation, locking, multi-statement, and SELECT INTO forms.
+
 ### Desktop SQL workspace
 
 - Connect to MySQL or MariaDB with a host, port, username, and database.
 - Enter multi-line SQL in a prompt-driven shell with syntax highlighting and completion for SQL keywords, databases, tables, and columns.
 - Format the editable SQL input with **Ctrl+Shift+F**; keyword casing and clause layout are normalized while string literals, quoted identifiers, and comments are preserved.
+- Inspect estimated execution plans for a single read-only `SELECT` with **Database → Explain Current SELECT** or **Ctrl+Shift+E**. The app reports table access paths, chosen/candidate indexes, estimated rows, full scans, filesort, and temporary-table signals without executing the query.
+- Explore the active database's tables, columns, engines, approximate row counts, and indexes in a searchable **Database → Schema Explorer** window. Double-click a table to describe it, or preview up to 100 rows.
 - Run individual statements, multi-statement input, or a `.sql` script.
 - Inspect results in the shell or in a sortable result grid, and export full result sets to CSV.
 - Stream query results in batches to temporary CSV files so large result sets do not all need to stay in memory.
@@ -56,6 +60,8 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 - Keep credentials and mobile query history session-only rather than saving them in persistent browser storage.
 - Use query history and quick templates for common read-only checks, such as server version, current database, database/table lists, and server time.
 - Format SQL from the Android editor using the same desktop-hosted formatter before execution.
+- Run an estimated EXPLAIN for a single read-only SELECT and review access paths and index warnings.
+- Browse the active database's tables, columns, and indexes from the paired mobile workspace.
 
 ### Security-minded defaults
 
@@ -70,7 +76,7 @@ These controls reduce risk but do not replace least-privilege database accounts,
 
 ## Latest downloads
 
-Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.0 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
+Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.1 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
 
 | Package | Asset filename | Intended use |
 | --- | --- | --- |
@@ -480,6 +486,9 @@ MySQL-IDLE/
 ```
 
 ## Known limitations
+
+- Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
+- Estimated row counts and optimizer access paths are estimates, not measured execution timings or guaranteed performance outcomes. Review plans against representative data before changing indexes.
 
 - MySQL IDLE is a SQL client, not a MySQL/MariaDB server or a database backup/restore system.
 - SQL is executed using the connected database account's server-side privileges.

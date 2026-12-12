@@ -325,6 +325,19 @@ class PackagingBrandingTests(unittest.TestCase):
             spec = (ROOT / filename).read_text(encoding="utf-8")
             self.assertIn("'sql_formatter'", spec)
 
+    def test_query_intelligence_is_packaged_and_connected_to_both_clients(self):
+        for filename in ("mysql_idle.spec", "mysql_idle_portable.spec"):
+            source = (ROOT / filename).read_text(encoding="utf-8")
+            self.assertIn("'query_intelligence'", source)
+        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"query_intelligence"', pyproject)
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        mobile = (ROOT / "mobile_companion.py").read_text(encoding="utf-8")
+        self.assertIn("def explain_current_query", desktop)
+        self.assertIn("def show_schema_explorer", desktop)
+        self.assertIn('path == "/api/explain"', mobile)
+        self.assertIn('path == "/api/schema"', mobile)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

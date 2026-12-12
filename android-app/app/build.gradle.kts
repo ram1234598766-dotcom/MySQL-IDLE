@@ -24,7 +24,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = ciBuildNumber ?: 1
-        versionName = ciBuildNumber?.let { "3.0.0+$it" } ?: "3.0.0"
+        versionName = ciBuildNumber?.let { "3.1.0+$it" } ?: "3.1.0"
     }
 
     signingConfigs {
