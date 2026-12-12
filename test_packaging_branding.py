@@ -308,5 +308,23 @@ class PackagingBrandingTests(unittest.TestCase):
 
 
 
+    def test_shared_sql_formatter_is_wired_into_both_clients_and_bundles(self):
+        formatter = (ROOT / "sql_formatter.py").read_text(encoding="utf-8")
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        companion = (ROOT / "mobile_companion.py").read_text(encoding="utf-8")
+        metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("def format_sql(sql: str)", formatter)
+        self.assertIn("from sql_formatter import format_sql", desktop)
+        self.assertIn("from sql_formatter import format_sql", companion)
+        self.assertIn("Format SQL Input", desktop)
+        self.assertIn("<Control-Shift-f>", desktop)
+        self.assertIn('id="formatBtn"', companion)
+        self.assertIn('"/api/format"', companion)
+        self.assertIn('"sql_formatter"', metadata)
+        for filename in ("mysql_idle.spec", "mysql_idle_portable.spec"):
+            spec = (ROOT / filename).read_text(encoding="utf-8")
+            self.assertIn("'sql_formatter'", spec)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
