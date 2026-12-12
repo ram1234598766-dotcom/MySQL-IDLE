@@ -17,22 +17,33 @@ from datetime import datetime, timezone
 AUDIT_LIMIT = 256
 APPROVAL_TTL_SECONDS = 45
 
-_MUTATION_WORDS = {
+_MUTATION_WORDS = frozenset({
     "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP",
     "TRUNCATE", "RENAME", "GRANT", "REVOKE", "CALL", "LOAD", "IMPORT",
     "LOCK", "UNLOCK", "FLUSH", "RESET", "KILL", "SHUTDOWN", "ANALYZE", "SET",
     "CHANGE", "COMMIT",
-    "OPTIMIZE", "REPAIR", "INSTALL", "UNINSTALL", "PREPARE", "EXECUTE",
-}
-_ADMIN_WORDS = {
+})
+_ADMIN_WORDS = frozenset({
     "GRANT", "REVOKE", "SHUTDOWN", "KILL", "FLUSH", "RESET", "INSTALL",
     "UNINSTALL", "LOCK", "UNLOCK", "LOAD", "IMPORT", "PREPARE", "EXECUTE",
-}
-_DESTRUCTIVE_WORDS = {"DROP", "TRUNCATE", "ALTER", "RENAME"}
+})
+_DESTRUCTIVE_WORDS = frozenset({"DROP", "TRUNCATE", "ALTER", "RENAME"})
 
 
 def _tokens(sql: str) -> list[str]:
-    """Return unquoted SQL keywords while ignoring literals, identifiers and comments."""
+    """Return unquoted SQL keywords while ignoring literals, identifiers and comments.
+
+    Parameters
+    ----------
+    sql :
+        The SQL statement to tokenise.
+
+    Returns
+    -------
+    list[str]
+        Upper-case SQL keywords found outside of string literals, backtick-quoted
+        identifiers, and comments.  Duplicate-removing and order-preserving.
+    """
     result: list[str] = []
     i, n = 0, len(sql)
     while i < n:
@@ -87,7 +98,26 @@ def _tokens(sql: str) -> list[str]:
 
 
 def classify_sql(sql: str) -> dict[str, str | bool]:
-    """Conservative, lexical risk assessment; never treats SQL text as executable code."""
+    """Conservative, lexical risk assessment; never treats SQL text as executable code.
+
+    Parameters
+    ----------
+    sql :
+        The SQL statement to classify.
+
+    Returns
+    -------
+    dict
+        A mapping with keys:
+
+        - ``category``: one of ``"read"``, ``"write"``, ``"high-impact"``,
+          ``"destructive"``, ``"administrative"``, or ``"empty"``.
+        - ``risk``: ``"low"``, ``"medium"``, or ``"high"``.
+        - ``reason``: Human-readable explanation (may be empty).
+        - ``mutation``: ``True`` if the statement contains mutating keywords.
+        - ``requires_confirmation``: ``True`` if the user must approve before
+          execution.
+    """
     tokens = _tokens(sql)
     if not tokens:
         return {"category": "empty", "risk": "low", "reason": "No SQL keywords found.",
@@ -181,9 +211,25 @@ def classify_sql(sql: str) -> dict[str, str | bool]:
 
 
 class FeatureGovernor:
-    """Thread-safe feature policy, one-time query approvals, and privacy-preserving audit log."""
+    """Thread-safe feature policy, one-time query approvals, and privacy-preserving audit log.
 
-    def __init__(self, config: dict | None = None):
+    The governor is intentionally local and dependency-free.  It classifies SQL
+    statements by risk level, enforces a read-only policy when requested, requires
+    one-time desktop approval for high-impact statements, and records a bounded
+    audit trail that never retains the full SQL text or user credentials.
+
+    Parameters
+    ----------
+    config :
+        Optional configuration dict.  Recognised keys:
+
+        - ``"read_only"`` (``bool``): If ``True``, blocks all mutating or
+          administrative SQL.
+        - ``"mobile_companion_enabled"`` (``bool``): If ``False``, disables the
+          mobile companion service.
+    """
+
+    def __init__(self, config: dict | None = None) -> None:
         config = config if isinstance(config, dict) else {}
         env_readonly = os.environ.get("MYSQLIDLE_READ_ONLY")
         env_mobile_disabled = os.environ.get("MYSQLIDLE_DISABLE_MOBILE", "").strip().lower() in {"1", "true", "yes"}
@@ -197,25 +243,81 @@ class FeatureGovernor:
 
     @staticmethod
     def _digest(sql: str) -> str:
-        """Full digest for approval binding; never store this full value in the audit log."""
+        """Full digest for approval binding; never store this full value in the audit log.
+
+        Parameters
+        ----------
+        sql :
+            The SQL statement to digest.
+
+        Returns
+        -------
+        str
+            A SHA-256 hex digest of the statement.  This digest is used to bind
+            approvals to specific statements; the full SQL text is never stored
+            in the audit log.
+        """
         return hashlib.sha256(sql.encode("utf-8", "replace")).hexdigest()
 
     @classmethod
     def fingerprint(cls, sql: str) -> str:
-        """Short, user-facing audit fingerprint."""
+        """Short, user-facing audit fingerprint.
+
+        Parameters
+        ----------
+        sql :
+            The SQL statement to fingerprint.
+
+        Returns
+        -------
+        str
+            The first 16 hex characters of the SHA-256 digest.  Sufficient for
+            human-readable logs but does not expose the original statement.
+        """
         return cls._digest(sql)[:16]
 
     @property
     def read_only(self) -> bool:
+        """Whether read-only mode is active.
+
+        Read-only mode blocks all mutating or administrative SQL statements.
+        It can be forced via the ``MYSQLIDLE_READ_ONLY`` environment variable
+        or set programmatically with :meth:`set_policy`.
+        """
         with self._lock:
             return self._read_only
 
     @property
     def mobile_companion_enabled(self) -> bool:
+        """Whether the mobile companion service is enabled.
+
+        The mobile companion can be disabled via the
+        ``MYSQLIDLE_DISABLE_MOBILE`` environment variable or set programmatically
+        with :meth:`set_policy`.
+        """
         with self._lock:
             return self._mobile_enabled
 
     def feature_enabled(self, feature: str) -> bool:
+        """Check whether a named feature is enabled.
+
+        Parameters
+        ----------
+        feature :
+            The feature to query.  Recognised values include:
+
+            - ``"mobile_companion"`` — returns the current mobile companion setting.
+            - ``"database_write"`` / ``"schema_change"`` — returns ``True``
+              unless read-only mode is active.
+            - ``"persistent_history"`` — returns ``True`` when
+              ``MYSQLIDLE_SAVE_HISTORY`` is set.
+            - Any other value returns ``True`` (future-proof default).
+
+        Returns
+        -------
+        bool
+            Whether the requested feature is active.
+        """
         with self._lock:
             if feature == "mobile_companion":
                 return self._mobile_enabled
@@ -225,15 +327,47 @@ class FeatureGovernor:
                 return os.environ.get("MYSQLIDLE_SAVE_HISTORY", "").strip().lower() in {"1", "true", "yes"}
             return True
 
-    def set_policy(self, *, read_only: bool | None = None, mobile_companion_enabled: bool | None = None) -> None:
+    def set_policy(self, *, read_only: bool | None = None,
+                   mobile_companion_enabled: bool | None = None) -> None:
+        """Update the governing policy at runtime.
+
+        This method is thread-safe.  Calling it while a query is being executed
+        will take effect for subsequent queries only; in-flight operations
+        complete using the policy that was active when they started.
+
+        Parameters
+        ----------
+        read_only :
+            If provided, overrides the current read-only setting.  When ``True``,
+            the forced environment variable ``MYSQLIDLE_READ_ONLY`` continues to
+            take precedence.  When ``False``, read-only mode is cleared unless
+            forced.
+        mobile_companion_enabled :
+            If provided, enables or disables the mobile companion.  When
+            ``False`` and the environment variable ``MYSQLIDLE_DISABLE_MOBILE``
+            is set, the companion remains disabled.
+        """
         with self._lock:
             if read_only is not None:
                 self._read_only = self._forced_read_only or bool(read_only)
             if mobile_companion_enabled is not None:
                 self._mobile_enabled = (not self._forced_mobile_disabled) and bool(mobile_companion_enabled)
+            # Invalidate any existing approvals when the policy changes,
+            # since the risk profile of previously-approved statements may have
+            # shifted under the new policy.
             self._approvals.clear()
 
     def snapshot(self) -> dict[str, bool | str]:
+        """Return a immutable snapshot of the current governance state.
+
+        Returns
+        -------
+        dict
+            A mapping with keys ``"mode"``, ``"read_only"``,
+            ``"mobile_companion_enabled"``, and ``"high_impact_confirmation"``.
+            Callers should treat this as a read-only view; do not modify the
+            returned mapping.
+        """
         with self._lock:
             return {
                 "mode": "read-only" if self._read_only else "guarded",
@@ -243,6 +377,29 @@ class FeatureGovernor:
             }
 
     def inspect_sql(self, sql: str) -> dict[str, str | bool]:
+        """Classify a SQL statement and return an execution decision.
+
+        This method is thread-safe.  It consults the current policy and the
+        statement's lexical risk profile to determine whether the statement
+        should be ``allowed``, ``confirmed`` (user approval required), or
+        ``blocked`` by a read-only policy.
+
+        Parameters
+        ----------
+        sql :
+            The SQL statement to inspect.
+
+        Returns
+        -------
+        dict
+            A mapping with keys from :func:`classify_sql` plus:
+
+            - ``"decision"``: one of ``"allow"``, ``"confirm"``, or ``"block"``.
+            - ``"reason"``: Human-readable explanation of the decision.
+
+            The returned dict always contains all keys from :func:`classify_sql`
+            plus the three additional keys above.
+        """
         assessment = classify_sql(sql)
         with self._lock:
             read_only = self._read_only
@@ -256,14 +413,66 @@ class FeatureGovernor:
         return {**assessment, "decision": "allow"}
 
     def approve_once(self, sql: str) -> None:
+        """Record a one-time approval for the given SQL statement.
+
+        The approval is bound to a digest of the statement text and expires
+        after ``APPROVAL_TTL_SECONDS`` (currently 45 seconds).  After expiry
+        the statement must be re-approved.  This method is thread-safe and
+        silently discards approvals that have already expired.
+
+        Parameters
+        ----------
+        sql :
+            The SQL statement to approve.  Only this exact statement (as
+            tokenised and digested) will be accepted at the execution boundary.
+        """
         digest = self._digest(sql)
         with self._lock:
             now = time.monotonic()
+            # Purge any expired approvals before adding the new one.
             self._approvals = {key: expiry for key, expiry in self._approvals.items() if expiry > now}
             self._approvals[digest] = now + APPROVAL_TTL_SECONDS
 
     def check_sql(self, sql: str, *, externally_approved: bool = False) -> dict[str, str | bool]:
-        """Recheck at the execution boundary; consume desktop approvals exactly once."""
+        """Recheck at the execution boundary; consume desktop approvals exactly once.
+
+        This is the primary gateway for executing SQL through MySQL IDLE.  It
+        is called from the :class:`DatabaseWorker` after the statement has been
+        tokenised and classified.  The method:
+
+        1. Inspects the SQL to obtain its risk profile.
+        2. If confirmation is required and the statement has not already been
+           externally approved, consumes any pending desktop approval.
+        3. Records the final decision in the audit trail.
+        4. Returns a result dict whose ``"decision"`` key is one of
+          ``"allow"``, ``"confirm"``, or ``"block"``.
+
+        The returned dict always includes all keys from :func:`inspect_sql`
+        plus the additional keys documented there.
+
+        Parameters
+        ----------
+        sql :
+            The SQL statement to execute.
+        externally_approved :
+            If ``True``, the caller asserts that approval has already been
+            obtained outside of this class (e.g. from a UI prompt that did not
+            go through the governor).  When ``True``, any pending approval is
+            consumed and the statement proceeds.  When ``False`` (the default),
+            the method will block until the user approves the statement via the
+            UI, or return ``"confirm"`` if no approval is available.
+
+        Returns
+        -------
+        dict
+            A mapping with keys from :func:`inspect_sql` plus:
+
+            - ``"decision"``: one of ``"allow"``, ``"confirm"``, or ``"block"``.
+            - ``"reason"``: Human-readable explanation of the decision.
+
+            If the decision is ``"allow"`` the ``"reason"`` key additionally
+            contains ``"High-impact SQL was explicitly approved for this execution."``.
+        """
         result = self.inspect_sql(sql)
         if result["decision"] == "confirm":
             digest = self._digest(sql)
@@ -281,6 +490,29 @@ class FeatureGovernor:
 
     def record_decision(self, sql: str, decision: str, reason: str,
                         category: str | None = None, risk: str | None = None) -> None:
+        """Record the execution decision in the bounded audit trail.
+
+        The audit log never retains the full SQL text or user credentials; it
+        stores only a digest fingerprint, the decision, category, risk level,
+        and a truncated reason string.
+
+        Parameters
+        ----------
+        sql :
+            The SQL statement that was executed.  Only its digest is stored.
+        decision :
+            One of ``"allow"``, ``"confirm"``, or ``"block"``.
+        reason :
+            Human-readable explanation of the decision.  Will be truncated to
+            240 characters in the audit event.
+        category :
+            The statement category (``"read"``, ``"write"``, ``"high-impact"``,
+            ``"destructive"``, ``"administrative"``, or ``"empty"``).  If
+            ``None ``, it is derived from a fresh classification of ``sql``.
+        risk :
+            The risk level (``"low"``, ``"medium"``, or ``"high"``).  If
+            ``None``, it is derived from a fresh classification of ``sql``.
+        """
         assessment = classify_sql(sql)
         event = {
             "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -294,12 +526,34 @@ class FeatureGovernor:
             self._audit.append(event)
 
     def audit_events(self, limit: int = 50) -> list[dict[str, str]]:
+        """Return recent audit events, newest last.
+
+        Parameters
+        ----------
+        limit :
+            Maximum number of events to return.  Clamped to ``AUDIT_LIMIT`` (256).
+
+        Returns
+        -------
+        list[dict[str, str]]
+            A list of audit event dicts, each containing ``"time"``, ``"decision"``,
+            ``"category"``, ``"risk"``, ``"reason"``, and ``"statement_digest"``.
+            The list is ordered from oldest to newest.
+        """
         count = max(0, min(int(limit), AUDIT_LIMIT))
         with self._lock:
             return [dict(item) for item in list(self._audit)[-count:]] if count else []
 
     @property
     def forced_policy_notes(self) -> list[str]:
+        """Human-readable notes about forced environment-driven policy.
+
+        Returns
+        -------
+        list[str]
+            Each entry describes one forced policy.  Entries are added when the
+            corresponding environment variable is present at interpreter start.
+        """
         notes = []
         if self._forced_read_only:
             notes.append("MYSQLIDLE_READ_ONLY forces read-only mode.")

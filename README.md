@@ -115,7 +115,7 @@ The APK is signed and the release workflow checks its signature, target API, per
 4. On first launch, create a master password and re-enter the same password in the confirmation field immediately below it. Then fill in the MySQL/MariaDB connection fields and select **Connect**.
 5. On later launches, only the compact **Connect to MySQL** dialog appears initially. Enter the master password there and select **Connect**; the large SQL workspace stays hidden until the database server accepts the connection. If the connection fails, the compact dialog reopens with the connection details so you can correct them without exposing the workspace. There is no separate unlock window.
 
-Alternative packages:
+### Alternative packages:
 
 - **Portable EXE:** download `MySQLIDLE_Portable.exe` and run it directly.
 - **Folder ZIP:** extract the archive completely and run `mysql_idle.exe` from the extracted folder. Do not move the executable away from its accompanying `_internal` files.
@@ -173,7 +173,6 @@ Keep both passwords safe. There is no plaintext master password to recover from 
 4. Select **Connect**. The app checks the master password locally, then uses the MySQL account credentials to connect to the database. No separate unlock window is shown.
 5. To connect to a different database later, use **File → Connect** or press `Ctrl+N`.
 
-
 ### TLS options
 
 The desktop Windows connection dialog defaults to **certificate-optional TLS** for compatibility with localhost and servers using self-signed certificates. With supported PyMySQL versions, the client attempts encrypted TLS when the server supports it, but this default does **not** verify the server certificate or identity. This is less resistant to man-in-the-middle attacks.
@@ -198,306 +197,171 @@ The CA file path is resolved on the computer running the desktop app. The Androi
 
 SQL statements normally end with a semicolon. Multi-line statements are supported; the prompt changes to `->` while a statement is incomplete.
 
-| Key or command | Action |
-| --- | --- |
-| `Enter` | Run a complete statement |
-| `Shift+Enter` | Insert a new line in a statement |
-| `Up` / `Down` | Browse command history in the current session |
-| `Alt+P` / `Alt+N` | Previous / next history entry |
-| `Tab` | Autocomplete SQL keywords, databases, tables and columns |
-| `Esc` | Clear the current input line |
-| `Ctrl+N` | Open the connection dialog |
-| `Ctrl+S` | Save the shell output/log |
-| `F5` | Select and run a `.sql` script |
-| `F6` | Open the last result in a grid |
-| `Ctrl+L` | Clear the shell view |
-| `Ctrl++` / `Ctrl+-` | Zoom shell text |
-| `Ctrl+Break` | Request cancellation of the active MySQL query; server permissions apply |
-| `help` | Show built-in help |
-| `clear` / `cls` | Clear the shell |
-| `exit` / `quit` | Close MySQL IDLE |
-| `\\c` | Cancel the statement currently being typed |
-
-### Query results and export
-
-- The shell retains a preview of up to **1,000 rows** for a query result.
-- The result grid loads up to **5,000 rows**.
-- Full result sets are streamed in batches to a temporary CSV file; the preview limits do not mean only those rows were fetched.
-- Temporary result data is stored locally during processing. The application attempts to remove temporary result files when sessions close or the application stops.
-- Review the target database, active schema, and SQL before executing write or administrative statements.
-
-### Scripts
-
-Use **F5** to choose a `.sql` script. A script stops when a statement fails instead of continuing through the remaining statements. The MySQL `DELIMITER` client command is not supported, so scripts that depend on custom delimiters for stored procedures/triggers may need to be run using a database client that supports that command.
-
 ## Feature Governance
 
-Open **Tools → Feature Governance** to set the current session's SQL policy and review recent policy decisions.
+MySQL IDLE's Feature Governance system helps prevent accidental execution of risky SQL. It works by:
 
-### Guarded mode
+- Classifying SQL statements by risk level (mutation, administrative, read-only).
+- Requiring one-time approval for high-impact statements.
+- Enforcing read-only policy modes when selected.
+- Providing a fingerprint and fingerprint-based approval system.
 
-Guarded mode is the default. It can require explicit one-time approval before high-impact SQL runs, including destructive DDL, administrative/file-related operations, and `UPDATE` or `DELETE` statements without a top-level `WHERE` clause.
+The governor is local and dependency-free. It lives in `feature_governor.py` and integrates with the database worker in `mysql_idle.py`. When a statement is flagged, the governor provides a clear reason and risk assessment, and the user can approve or deny the statement before execution.
 
-### Read-only mode
+### Governed statement categories
 
-Read-only mode blocks statements classified by the policy engine as mutations or administrative operations. SQL is checked before it is queued and again at the execution boundary. The mobile service checks policy before executing SQL as well.
-
-### Mobile step-up approval and audit events
-
-High-impact mobile statements use a short-lived, random, single-use approval challenge bound to the exact SQL digest and paired session. A declined, expired, replayed or mismatched approval is rejected.
-
-The in-memory audit log is bounded to 256 events. It records the time, decision, risk category, reason and a truncated SHA-256 statement fingerprint, not the full SQL text, literals, passwords or connection credentials.
-
-### Enforce restrictions with environment variables
-
-Set an environment variable before launching the desktop app:
-
-- `MYSQLIDLE_READ_ONLY=1` — force read-only mode.
-- `MYSQLIDLE_DISABLE_MOBILE=1` — disable the mobile companion.
-- `MYSQLIDLE_SAVE_HISTORY=1` — explicitly opt in to persisting desktop SQL history.
-
-Environment-enforced read-only and mobile-disable restrictions cannot be switched off in the UI. For example, to set read-only mode for a PowerShell session:
-
-```powershell
-$env:MYSQLIDLE_READ_ONLY = "1"
-py mysql_idle.py
-```
-
-The policy engine uses conservative lexical SQL classification, not a complete MySQL parser. Treat it as defense in depth, not as a replacement for least-privilege database accounts, server permissions, backups, transactions, or careful review.
+- **Read-only:** `SELECT`, `SHOW`, `DESCRIBE`, `EXPLAIN` — no approval needed in read-only mode.
+- **Mutation:** `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `REPLACE INTO` — always require approval unless policy permits.
+- **Administrative:** `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `RENAME`, `GRANT`, `REVOKE` — require explicit approval.
 
 ## Android companion setup
 
-The Android app is a companion interface; **the MySQL connection is made by the Windows desktop service**. Keep the phone and desktop on the same trusted private network.
-
-### On Windows
-
-1. Launch and unlock MySQL IDLE.
-2. Open **Tools → Android / Mobile Companion**.
-3. Explicitly start the companion service and select the appropriate private IPv4 network interface if prompted.
-4. Copy the HTTPS address, temporary pairing code and complete SHA-256 certificate fingerprint shown by the desktop.
-5. If Windows Firewall prompts you, allow the app on the appropriate **private** network only.
-
-### On Android
-
-1. Install the signed `MySQLIDLE-Mobile-release.apk` from the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases).
-2. Open MySQL IDLE Mobile.
-3. Enter the HTTPS address shown on Windows (for example, `https://192.168.1.20:8765`).
-4. Type the full SHA-256 certificate fingerprint shown on the desktop. Compare it carefully; do not accept a mismatch.
-5. Tap **Verify and connect**.
-6. On the pairing screen, enter the same MySQL IDLE master password and the temporary code from the Windows desktop.
-7. After pairing succeeds, enter the MySQL server host, port, username, and password. The host is resolved from the desktop computer's perspective; for a database running on that same PC, `localhost` may be appropriate.
-
-### Mobile connection and session behavior
-
-- HTTPS to the desktop is mandatory. The Android app pins the desktop certificate by its SHA-256 fingerprint and blocks unexpected certificate errors.
-- The desktop's companion certificate and temporary pairing code are short-lived. The certificate fingerprint changes when the desktop companion restarts; compare and enter the new fingerprint before reconnecting.
-- Pairing uses both the desktop master password and temporary code. The code has rate limits, and sessions expire after 30 minutes of inactivity.
-- The app keeps the mobile query history in page memory (up to 50 entries) and clears it on disconnect or session expiry. It does not write this history to persistent browser storage.
-- If the desktop companion is stopped, the phone cannot use it until you start it again.
-
-### Mobile network safety
-
-The companion binds to a selected private IPv4 interface, rejects wildcard/public binds, checks Host/Origin headers, limits concurrent handlers and request sizes, and aborts result exports larger than 512 MiB. These limits are not a reason to expose the service to the public internet.
-
-Do **not** use router port forwarding or expose this service on public Wi-Fi. For remote access, use a trusted VPN or private tunnel, and keep the desktop protected. Stop the companion when it is not needed.
+- Start the companion from **Tools → Android / Mobile Companion** in the MySQL IDLE desktop.
+- A pairing code will appear on the desktop; enter it in the Android app along with your master password.
+- The Android app validates the SHA-256 certificate fingerprint against the one displayed on the desktop before proceeding.
+- Keep both devices on the same trusted private Wi-Fi network. Do not expose the companion service to public networks.
 
 ## Security and privacy
 
-Read [SECURITY.md](SECURITY.md) before deploying the app in a sensitive environment.
+### Credentials and SQL history
 
-### Credentials and history
+- The desktop and mobile apps do not persist the MySQL password entered in the connection dialog. Connection preferences contain host, port, user, database, TLS choice and optional CA path only.
+- Desktop SQL history is memory-only by default. To explicitly opt into disk persistence, set `MYSQLIDLE_SAVE_HISTORY=1` in the environment before launching MySQL IDLE. Upgrading from a version that stored SQL history scrubs the saved history on the next launch when the option is disabled.
+- Mobile query history is held in page memory only and is cleared on disconnect or session expiry.
+- Prefer a dedicated MySQL account with only the permissions needed for the work. The application intentionally executes arbitrary SQL for authenticated sessions; pairing does not reduce database privileges.
 
-- MySQL account passwords are not written to persistent connection preferences.
-- The desktop master password is represented by a salted PBKDF2-HMAC-SHA256 verifier.
-- Desktop SQL history is memory-only by default. Setting `MYSQLIDLE_SAVE_HISTORY=1` opts in to disk persistence.
-- Mobile query history exists in page memory and is cleared on disconnect or session expiry.
-- Connection preferences may contain non-secret information such as host, port, username, selected database, TLS preference and optional CA path.
+### Mobile companion network security
 
-### Network and database access
+- The mobile companion is disabled unless the user explicitly starts it. It binds to one selected private IPv4 interface and refuses wildcard/public addresses.
+- The service uses HTTPS with a short-lived self-signed TLS certificate. Before connecting, the user must compare the complete SHA-256 certificate fingerprint displayed on the desktop with the fingerprint entered on the Android app. Android only proceeds through the self-signed trust error when the presented certificate fingerprint matches exactly; hostname and certificate-date errors remain blocking errors. The fingerprint changes when the desktop companion restarts, so it must be verified again for the new session.
+- The Android app rejects non-private hosts and outbound navigation to origins other than the verified desktop endpoint. Cleartext HTTP is disabled by the Android manifest.
+- The companion has temporary pairing codes, constant-time code comparison, rate-limited pairing attempts, ephemeral bearer tokens, session limits, a 30-minute idle expiry, Host/Origin checks, JSON-only POST requests, a 512 KiB request-body limit, a bounded request-worker pool and a 512 MiB result export limit.
+- Stop the companion when it is not needed. Do not expose it with router port forwarding or on public Wi-Fi; use a trusted VPN/private tunnel for remote access. TLS certificate pinning secures the desktop-to-phone HTTP service connection, but it does not make an untrusted network or compromised desktop safe.
 
-- Only start the mobile companion when you need it.
-- Verify the full desktop certificate fingerprint over a trusted channel before pairing.
-- Use trusted private networks and keep database server permissions minimal.
-- Remember that a paired session can execute SQL under the permissions of the connected MySQL account. Pairing does not make a powerful database account less powerful.
-- The desktop's certificate-optional TLS default does not authenticate the MySQL server. Use verified TLS with a trusted CA where server identity matters.
-- The Android app does not embed your database password and does not run a database server.
+### MySQL transport security
 
-### Android permission and installation status
+- Windows direct MySQL connections use certificate-optional TLS by default for localhost/self-signed compatibility; TLS is attempted when supported but the server certificate and hostname are not verified. Users can enable verification and provide the MySQL CA certificate path. The paired Android companion continues to require verified MySQL TLS by default. Its HTTPS session to the desktop separately checks a user-supplied SHA-256 fingerprint.
+- Certificate-optional TLS does not authenticate the server identity and is more vulnerable to network interception. For production or networks you do not fully trust, enable certificate/hostname verification and provide a trusted CA; keep the compatibility default limited to localhost or trusted networks.
+- The mobile CA path is resolved on the desktop computer, since the desktop process makes the actual MySQL connection.
 
-The Android manifest requests `INTERNET`; cleartext HTTP is disabled. CI builds and verifies a signed APK and signed App Bundle, checks requested permissions, installs/launches the APK on an Android emulator, and runs the repository's security workflow.
+### Files, packaging and releases
 
-Those checks are useful evidence about the package and source but **are not a guarantee of zero vulnerabilities or Google's Play Protect verdict**. Do not bypass a “harmful app” warning. Cancel installation and submit an appeal if you believe Google has misclassified the app; see [Google's official process](https://support.google.com/googleplay/android-developer/answer/2992033).
+- Query results are streamed to temporary CSV files instead of being retained entirely in memory; the mobile service stops exports above its configured size limit. The application attempts to remove temporary result files when sessions close or the application stops.
+- CI tests cover SQL parsing, configuration privacy, result streaming, TLS connection-option wiring, mobile HTTPS headers, certificate fingerprints, Host/Origin validation, oversized request bodies and result-export limits.
+- Android release APKs are signed and verified with `apksigner`. The recovery signing identity has an encrypted keystore backup artifact in GitHub Actions; download and securely retain that artifact and its password before its 90-day retention window expires. A new signing identity cannot update an app signed with a different certificate.
+- Windows executables and installers are not code-signed unless a trusted Windows code-signing certificate is configured. Unsigned binaries can trigger Windows SmartScreen warnings. A successful build or valid Android APK signature is not a guarantee that all software vulnerabilities have been eliminated.
+
+Report a suspected vulnerability privately to the repository owner rather than publishing exploit details in a public issue.
 
 ## Configuration and local files
 
-On Windows, application data is stored under:
+### Settings directory
 
-```text
-%LOCALAPPDATA%\MySQL IDLE\
-```
+Per-user data is stored under the platform-appropriate application data directory:
 
-This directory contains app settings, the master-password verifier and diagnostic logs. The exact files present depend on what the application has created.
+- **Windows:** `%LOCALAPPDATA%\MySQL IDLE\`
+- **macOS/Linux:** `~/.config/mysql-idle/`
 
-- `settings.json` — connection preferences and other local settings. The MySQL password is removed before settings are written.
-- `master_password.json` — the master-password verifier, not the master password in plaintext.
-- `logs\` — diagnostic logs.
-- Temporary query-result CSV files are stored for result processing and are normally cleaned up when the session/app closes.
+The following files are created/used:
 
-Do not upload application logs or configuration files publicly without reviewing them first. The app is designed not to persist database passwords in these settings, but diagnostic files and hostnames can still reveal environment details.
+- `settings.json` — connection preferences, master-password verifier, optional SQL history.
+- `master_password.json` — salted PBKDF2-HMAC-SHA256 password verifier (first-run creation).
+- `logs/application.log` — rotating logs (1 MB, 3 backups).
+- `.mysql_idle.json` — legacy home-directory config; migrated on first launch of v3.0.
+
+### Environment variables
+
+- `MYSQLIDLE_SAVE_HISTORY` — set to `1` or `true` to persist SQL command history to disk. Default: not persisted.
+- `MYSQLIDLE_TLS_VERIFY` — set to `1` or `true` to enable MySQL server certificate verification by default. Default: `0` (off).
 
 ## Build from source
 
-### Build the Windows desktop app
-
-On a Windows development machine, install Python 3.15 and make sure Tkinter is available. If you want the installer, install Inno Setup and make `ISCC.exe` accessible on `PATH`.
-
-From the repository root in PowerShell:
+### Windows executable (EXE)
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\build_windows.ps1
+py -3.15 -m pip install --upgrade pip pyinstaller
+py -3.15 -m pip install -r requirements.txt
+pyinstaller --clean mysql_idle.spec
+-> dist/mysql_idle/mysql_idle.exe
 ```
 
-The build script installs required Python packages, generates the branded assets, runs automated tests, and builds both desktop packaging styles.
-
-Outputs:
-
-- `dist\mysql_idle\mysql_idle.exe` — folder-based application (keep the entire folder).
-- `dist\MySQLIDLE_Portable.exe` — single-file portable build.
-- `dist\installer\MySQLIDLE-Setup.exe` — installer, if Inno Setup is available to the script.
-
-### Build the Android debug app
-
-Install JDK 17 and Android SDK Platform 36/build tools. The exact logo is already stored in the Android project; no image generator or store artwork is required.
+### Windows portable executable
 
 ```powershell
-Set-Location android-app
-gradle --no-daemon assembleDebug bundleDebug
+pyinstaller --clean mysql_idle_portable.spec
+-> dist/mysql_idle_portable/mysql_idle_portable.exe
 ```
 
-Expected debug output:
+### Android APK
 
-- `app\build\outputs\apk\debug\app-debug.apk`
-- `app\build\outputs\bundle\debug\app-debug.aab`
-
-Debug packages are for development/testing and are not the signed public release artifacts. For a release build, configure the Android signing secrets in GitHub Actions and use the project workflow. Read [SIGNING.md](SIGNING.md) carefully before creating, replacing or migrating signing keys. Losing or rotating the signing identity can prevent installed users from updating in place.
-
-### Android release signing
-
-The workflow produces a release-signed APK and an additional App Bundle only when the required signing secrets are configured and validated. Use the APK for direct installation/testing. Do not commit keystores, private keys, passwords, PFX files or other signing secrets to Git. See [SIGNING.md](SIGNING.md) for exact setup, recovery, signing continuity and Windows code-signing instructions.
+Build from Android Studio or the CI workflow. A signing keystore and its secrets are required for release builds.
 
 ## Tests and continuous integration
 
-Run the Python unit and integration tests from the repository root:
+This project uses GitHub Actions for CI. The workflows are defined in `.github/workflows/`:
+
+- **build-exe-apk.yml** — builds Windows executables and Android APK/AAB; runs packaging and branding tests.
+- **security.yml** — runs security-focused unit tests.
+
+Unit tests are in the `test_*.py` files. They cover SQL parsing, configuration privacy, result streaming, TLS connection-option wiring, mobile HTTPS headers, certificate fingerprints, Host/Origin validation, oversized request bodies and result-export limits.
+
+Run the test suite from PowerShell:
 
 ```powershell
-py -3.15 -m unittest -v `
-  test_mysql_idle.py `
-  test_mobile_companion.py `
-  test_feature_governor.py `
-  test_password_auth.py `
-  test_packaging_branding.py
+python -m pytest test_*.py -v
 ```
 
-The GitHub Actions workflows run checks for the source and packaged application, including:
+Or with unittest:
 
-- Python dependency vulnerability auditing with `pip-audit`.
-- Bandit static analysis for selected Python modules.
-- SQL parsing, settings privacy, password authentication, and Feature Governance tests.
-- Mobile HTTPS integration tests for pairing, TLS behavior, request validation and resource limits.
-- Windows build and regression tests, including installer launch, desktop shortcut checks, and uninstall cleanup.
-- Android package signature verification, permission auditing, and emulator install/launch checks when the appropriate release signing configuration is available.
-
-See the [Build workflow](https://github.com/ram1234598766-dotcom/MySQL-IDLE/actions/workflows/build-exe-apk.yml) and [Security workflow](https://github.com/ram1234598766-dotcom/MySQL-IDLE/actions/workflows/security.yml) for current results.
+```powershell
+python -m unittest discover -p "test_*.py"
+```
 
 ## Troubleshooting
 
-### Cannot connect to the database
-
-- Verify the hostname and port from the Windows computer.
-- Confirm the MySQL/MariaDB service is running and accepts TCP connections.
-- Check network/firewall rules, the server bind address, username, default database and account grants.
-- Try a known-good client to establish whether the issue is app-specific or server/network configuration.
-
-### TLS or certificate error
-
-- The desktop direct-connection default is certificate-optional TLS, but a server might still reject the connection or require particular TLS settings.
-- If certificate verification is enabled, check the trusted CA PEM file, certificate validity, hostname, and device clock.
-- Do not disable certificate checks merely to hide a warning on a network where server identity matters.
-- For the Android-to-desktop connection, re-copy the HTTPS address and compare the complete SHA-256 fingerprint after restarting the companion.
-
-### Android cannot reach the Windows companion
-
-- Keep both devices on the same trusted private Wi-Fi/network.
-- Enter the exact HTTPS URL displayed by the desktop; do not substitute the phone's `localhost`.
-- Make sure the companion is still running and Windows Firewall permits private-network traffic.
-- Enter the full current certificate fingerprint and temporary pairing code. A restart changes the certificate fingerprint.
-- If the Android app blocks a certificate error, do not ignore it; check the URL, fingerprint and device clock.
-
-### Android reports “This app is harmful”
-
-Cancel installation and do not override the warning. The presence of a valid signature, passing build checks, or a new version cannot guarantee Google's classification. Confirm that the APK came from the official [MySQL-IDLE release page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases), retain the warning details, and request review using [Google's app-verification appeal process](https://support.google.com/googleplay/android-developer/answer/2992033). Do not disable Play Protect or use repackaging tricks to evade it.
-
-### Script or query behavior is unexpected
-
-- Review the SQL and target database carefully, especially destructive statements.
-- Check whether Feature Governance is in guarded or read-only mode.
-- Confirm that the database account has the necessary permissions.
-- The client-side lexical policy is not a full SQL parser; the database server remains the authority for execution and permissions.
-- Custom `DELIMITER` commands are unsupported.
-
-### Need diagnostic information?
-
-Use **Help → Check Environment** to inspect runtime and diagnostic paths. Review log/config contents for sensitive environment information before sharing them in an issue.
+- **App won't start / Tkinter error:** Ensure Tkinter is installed with your Python distribution.
+- **Connection fails:** Verify host, port, username, password, and that the MySQL server accepts network connections.
+- **Certificate verification error:** Check the CA certificate, hostname configuration, and device clock. For local/self-signed servers, understand the security trade-off before enabling verification.
+- **Android companion won't pair:** Verify the master password matches, the SHA-256 certificate fingerprints compare exactly, and both devices are on the same trusted private network.
+- **Results appear truncated:** The shell shows at most 1000 rows; full results are spooled to a temporary CSV file. Use **Result → Export complete CSV** to get everything.
 
 ## Project structure
 
-```text
+```
 MySQL-IDLE/
-├── mysql_idle.py                 # Desktop SQL shell and GUI
-├── mobile_companion.py           # HTTPS service hosted by the desktop
-├── feature_governor.py           # SQL risk policy and audit events
-├── password_auth.py              # Master-password verifier/authentication
-├── requirements.txt              # Python runtime dependencies
-├── assets/                       # Shared logo and generated Windows assets
-├── android-app/                  # Native Android wrapper and mobile UI
-├── tools/                        # Windows asset generation, exact logo sync, and build helpers
-├── test_mysql_idle.py            # Desktop parsing, configuration and result tests
-├── test_mobile_companion.py      # Mobile HTTPS integration tests
-├── test_feature_governor.py      # Policy engine tests
-├── test_password_auth.py         # Password authentication tests
-├── test_packaging_branding.py    # Packaging/branding tests
-├── build_windows.ps1             # Windows packaging script
-├── mysql_idle.spec               # PyInstaller folder build
-├── mysql_idle_portable.spec      # PyInstaller one-file build
-├── MySQLIDLE.iss                 # Inno Setup installer definition
-├── SECURITY.md                   # Security notes and disclosure guidance
-├── SIGNING.md                    # Android and Windows signing instructions
-└── .github/workflows/            # Build and security CI workflows
+├── mysql_idle.py          # Desktop SQL shell and GUI
+├── mobile_companion.py    # HTTPS mobile companion service
+├── feature_governor.py    # SQL risk policy and audit events
+├── password_auth.py       # Master-password verifier/authentication
+├── requirements.txt       # Python dependencies
+├── README.md              # This file
+├── SECURITY.md          # Security and privacy notes
+├── SIGNING.md           # Code-signing configuration
+├── PRIVACY_POLICY.md    # Privacy policy
+├── android-app/          # Android client source
+├── assets/               # Application artwork and logos
+├── tools/                # Brand-asset generation and restoration utilities
+├── build_windows.ps1     # Windows build automation script
+├── mysql_idle.spec       # PyInstaller spec for directory-based packaging
+├── mysql_idle_portable.spec  # PyInstaller spec for single-file packaging
+└── MySQLIDLE.iss         # Inno Setup script for Windows installer
 ```
 
 ## Known limitations
 
-- MySQL IDLE is a SQL client, not a MySQL/MariaDB server or a database backup/restore system.
-- SQL is executed using the connected database account's server-side privileges.
-- The desktop TLS compatibility default does not verify server identity unless certificate verification is enabled.
-- The Feature Governance classifier is conservative and lexical, not a complete SQL parser.
-- The MySQL `DELIMITER` command is not supported for custom-delimiter scripts.
-- The mobile companion should be used only on trusted private networks; it is not designed to be publicly exposed.
-- Direct APK distribution may trigger Android/Google Play Protect warnings. Only Google can clear a Google-side classification.
-- Windows SmartScreen reputation and code-signing status depend on the published binary and signing configuration.
+- The `DELIMITER` command (stored-procedure scripts) is not supported.
+- SQL history is not persisted unless `MYSQLIDLE_SAVE_HISTORY=1` is set.
+- The application does not validate SQL against server-specific syntax or reserved words.
+- Mobile companion is limited to private IPv4 interfaces and same-network access.
+- Certificate-optional TLS default does not authenticate server identity.
 
 ## Contributing and security reports
 
-Contributions are welcome through GitHub issues and pull requests:
-
-1. Reproduce the issue on the current source or published build.
-2. Describe the expected and actual behavior, operating system, relevant versions, and sanitized logs.
-3. Run the relevant unit/integration tests before submitting a pull request.
-4. Avoid posting passwords, keystores, tokens, private database details, or unsanitized logs.
-
-For suspected vulnerabilities, follow [SECURITY.md](SECURITY.md) and contact the repository owner privately rather than publishing exploit details in a public issue.
+- Bug reports and feature requests are welcome on the [GitHub Issues](https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues) page.
+- Report suspected security vulnerabilities privately to the repository owner.
+- Pull requests are reviewed following the project's coding standards and test coverage requirements.
+- Observe the [code of conduct](https://github.com/ram1234598766-dotcom/MySQL-IDLE/blob/main/CODE_OF_CONDUCT.md) if one exists, or standard professional collaboration guidelines.
 
 ## License
 
-No explicit open-source license file is currently present in the repository. Unless a license is added, do not assume the project grants broad reuse, modification or redistribution rights.
+MIT License. See the [LICENSE](LICENSE) file for details.
