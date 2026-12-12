@@ -1,42 +1,58 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
-build-backend = "setuptools.backends._legacy:_Backend"
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "mysql-idle"
 version = "3.0.0"
-description = "IDLE-style desktop shell for MySQL / MariaDB"
+description = "A desktop SQL workspace for MySQL and MariaDB with an optional authenticated Android companion."
 readme = "README.md"
-license = {text = "MIT", file = "LICENSE"}
-requires-python = ">=3.8"
-keywords = "mysql mariadb sql idle database"
-urls = {
-    "Homepage": "https://github.com/ram1234598766-dotcom/MySQL-IDLE",
-    "Documentation": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/blob/main/README.md",
-    "Source": "https://github.com/ram1234598766-dotcom/MySQL-IDLE",
-    "Tracker": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues",
-}
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+keywords = ["mysql", "mariadb", "sql", "database", "desktop", "tkinter"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Win32 (MS Windows)",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Database",
+  "Topic :: Database :: Front-Ends",
+]
+dependencies = [
+  "PyMySQL>=1.2.3,<2.0",
+  "cryptography>=45.0.0,<51.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-mock>=3.14",
+  "hypothesis>=6.0",
+  "build>=1.2",
+  "twine>=6.0",
+]
 
 [project.scripts]
 mysql-idle = "mysql_idle:main"
 
-[project.optional-dependencies]
-dev = [
-    "pytest>=7.0",
-    "pytest-mock>=3.0",
-    "hypothesis>=6.0",
-    "twine>=4.0",
-    "build>=0.10",
-]
-
 [project.urls]
-"Bug Tracker": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues"
-"Documentation": "https://github.com/ram1234598766-dotcom/MySQL-IDLE/blob/main/README.md"
+Homepage = "https://github.com/ram1234598766-dotcom/MySQL-IDLE"
+Documentation = "https://github.com/ram1234598766-dotcom/MySQL-IDLE#readme"
+Repository = "https://github.com/ram1234598766-dotcom/MySQL-IDLE"
+Issues = "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues"
 
-[tool.setuptools.packages.find]
-include = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth"]
+[tool.setuptools]
+py-modules = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth"]
+include-package-data = true
 
-[tool.setuptools.version]
-class = "attribute"
-module = "mysql_idle"
-attr = "APP_VERSION"
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]
+addopts = "-ra"
