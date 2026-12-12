@@ -49,7 +49,7 @@ Repository = "https://github.com/ram1234598766-dotcom/MySQL-IDLE"
 Issues = "https://github.com/ram1234598766-dotcom/MySQL-IDLE/issues"
 
 [tool.setuptools]
-py-modules = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth"]
+py-modules = ["mysql_idle", "mobile_companion", "feature_governor", "password_auth", "sql_formatter"]
 include-package-data = true
 
 [tool.pytest.ini_options]
