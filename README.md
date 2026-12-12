@@ -39,6 +39,7 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 
 - Connect to MySQL or MariaDB with a host, port, username, and database.
 - Enter multi-line SQL in a prompt-driven shell with syntax highlighting and completion for SQL keywords, databases, tables, and columns.
+- Format the editable SQL input with **Ctrl+Shift+F**; keyword casing and clause layout are normalized while string literals, quoted identifiers, and comments are preserved.
 - Run individual statements, multi-statement input, or a `.sql` script.
 - Inspect results in the shell or in a sortable result grid, and export full result sets to CSV.
 - Stream query results in batches to temporary CSV files so large result sets do not all need to stay in memory.
@@ -54,6 +55,7 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 - Verify the desktop HTTPS certificate by comparing its complete SHA-256 fingerprint before connecting.
 - Keep credentials and mobile query history session-only rather than saving them in persistent browser storage.
 - Use query history and quick templates for common read-only checks, such as server version, current database, database/table lists, and server time.
+- Format SQL from the Android editor using the same desktop-hosted formatter before execution.
 
 ### Security-minded defaults
 
@@ -205,6 +207,7 @@ SQL statements normally end with a semicolon. Multi-line statements are supporte
 | `Up` / `Down` | Browse command history in the current session |
 | `Alt+P` / `Alt+N` | Previous / next history entry |
 | `Tab` | Autocomplete SQL keywords, databases, tables and columns |
+| `Ctrl+Shift+F` | Format the current editable SQL input without changing literal or comment contents |
 | `Esc` | Clear the current input line |
 | `Ctrl+N` | Open the connection dialog |
 | `Ctrl+S` | Save the shell output/log |
