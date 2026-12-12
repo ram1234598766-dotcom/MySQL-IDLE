@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private var web: WebView? = null
     private var baseUri: Uri? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
-    private var pinnedFingerprint: String = prefs.getString("certificate_fingerprint", "").orEmpty()
+    private var pinnedFingerprint: String = ""
     private val blue = Color.rgb(37, 99, 235)
     private val ink = Color.rgb(15, 23, 42)
     private val muted = Color.rgb(100, 116, 139)
@@ -50,6 +50,7 @@ class MainActivity : Activity() {
         window.statusBarColor = paper
         window.navigationBarColor = paper
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        pinnedFingerprint = prefs.getString("certificate_fingerprint", "").orEmpty()
         showConnectScreen()
     }
 
