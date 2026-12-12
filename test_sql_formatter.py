@@ -38,6 +38,11 @@ class SQLFormatterTests(unittest.TestCase):
         self.assertIn("-2", result)
         self.assertIn("(sum(x), 3)", result)
 
+    def test_qualified_wildcards_remain_attached_to_the_table_name(self):
+        formatted = format_sql("select users.* from users;")
+        self.assertIn("users.*", formatted)
+        self.assertIn("FROM users", formatted)
+
     def test_formatting_is_idempotent_and_handles_incomplete_input(self):
         for source in (
             "select a,b from t where x=1 and y=2",
