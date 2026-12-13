@@ -148,6 +148,149 @@ def sql_highlight_spans(source):
 
 
 
+MAX_SQL_DIAGNOSTICS = 100
+MAX_SQL_DIAGNOSTIC_CHARS = 1_000_000
+
+
+def analyze_sql_diagnostics(source):
+    """Return bounded, navigable static diagnostics without executing or rewriting SQL."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+
+    analysis_source = source[:MAX_SQL_DIAGNOSTIC_CHARS]
+    diagnostics = []
+
+    def add(severity, offset, message):
+        if len(diagnostics) >= MAX_SQL_DIAGNOSTICS:
+            return
+        offset = max(0, min(int(offset), len(analysis_source)))
+        prefix = analysis_source[:offset]
+        line = prefix.count("\n") + 1
+        column = offset - prefix.rfind("\n")
+        diagnostics.append({
+            "severity": severity,
+            "line": line,
+            "column": column,
+            "message": message,
+            "_offset": offset,
+        })
+
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    reverse = {value: key for key, value in pairs.items()}
+    stack = []
+    index = 0
+    length = len(analysis_source)
+
+    while index < length:
+        char = analysis_source[index]
+
+        if char == "#" or (
+            analysis_source.startswith("--", index)
+            and index + 2 < length
+            and analysis_source[index + 2].isspace()
+        ):
+            newline = analysis_source.find("\n", index)
+            index = length if newline < 0 else newline + 1
+            continue
+
+        if analysis_source.startswith("/*", index):
+            close = analysis_source.find("*/", index + 2)
+            if close < 0:
+                add("Error", index, "Unterminated block comment; expected */.")
+                index = length
+            else:
+                index = close + 2
+            continue
+
+        if char in ("'", '"', chr(96)):
+            quote = char
+            quote_start = index
+            index += 1
+            closed = False
+            while index < length:
+                current = analysis_source[index]
+                if current == "\\" and quote != chr(96) and index + 1 < length:
+                    index += 2
+                    continue
+                if current == quote:
+                    if index + 1 < length and analysis_source[index + 1] == quote:
+                        index += 2
+                        continue
+                    index += 1
+                    closed = True
+                    break
+                index += 1
+            if not closed:
+                if quote == chr(96):
+                    message = "Unterminated backtick identifier; expected a closing backtick."
+                else:
+                    message = "Unterminated quoted string; expected a closing quote."
+                add("Error", quote_start, message)
+            continue
+
+        if char in pairs:
+            stack.append((char, index))
+            index += 1
+            continue
+
+        if char in reverse:
+            if not stack:
+                add("Error", index, f"Unmatched closing delimiter {char}.")
+            elif pairs[stack[-1][0]] != char:
+                opener, opener_offset = stack[-1]
+                opener_prefix = analysis_source[:opener_offset]
+                opener_line = opener_prefix.count("\n") + 1
+                opener_column = opener_offset - opener_prefix.rfind("\n")
+                expected = pairs[opener]
+                add(
+                    "Error", index,
+                    f"Mismatched closing delimiter {char}; expected {expected} "
+                    f"for opener at line {opener_line}, column {opener_column}.",
+                )
+            else:
+                stack.pop()
+            index += 1
+            continue
+
+        index += 1
+
+    for opener, offset in reversed(stack):
+        add("Error", offset, f"Unclosed opening delimiter {opener}.")
+
+    # Mask literals, comments and quoted identifiers before applying style checks.
+    masked = list(analysis_source)
+    for kind, start, end in sql_highlight_spans(analysis_source):
+        if kind in {"string", "comment", "identifier"}:
+            for position in range(start, end):
+                if masked[position] not in "\r\n":
+                    masked[position] = " "
+    masked_source = "".join(masked)
+
+    for match in re.finditer(r"(?i)(?:<>|!=|=)\s*NULL\b", masked_source):
+        add(
+            "Warning", match.start(),
+            "Comparisons with NULL do not evaluate as expected; use IS NULL or IS NOT NULL.",
+        )
+
+    for match in re.finditer(r"(?i)\bSELECT\s+\*", masked_source):
+        add(
+            "Info", match.start(),
+            "SELECT * can return unnecessary columns; list the columns needed when practical.",
+        )
+
+    if len(source) > MAX_SQL_DIAGNOSTIC_CHARS:
+        add(
+            "Warning", MAX_SQL_DIAGNOSTIC_CHARS,
+            "Static analysis was limited to the first 1,000,000 characters.",
+        )
+
+    diagnostics.sort(key=lambda item: (item["_offset"], item["severity"] != "Error"))
+    return [
+        {key: value for key, value in item.items() if key != "_offset"}
+        for item in diagnostics[:MAX_SQL_DIAGNOSTICS]
+    ]
+
+
 
 MAX_SQL_BOOKMARKS = 25
 MAX_SQL_BOOKMARK_NAME = 48
@@ -544,6 +687,7 @@ class SQLWorkspaceWindow:
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
             ("Run Statement  (Alt+Enter)", self.run_statement_at_cursor, "run_statement_button"),
             ("Run Selection", self.run_selection, "run_selection_button"),
+            ("Validate SQL", self.validate_current, "validate_button"),
             ("Format", self.format_current, "format_button"),
             ("Comment  (Ctrl+/)", self.toggle_comment, "comment_button"),
             ("Find / Replace  (Ctrl+F)", self.toggle_find, "find_button"),
@@ -615,6 +759,7 @@ class SQLWorkspaceWindow:
         self.window.bind("<Control-Shift-Return>", lambda _event: (self.run_selection(), "break")[1])
         self.window.bind("<Control-Shift-KP_Enter>", lambda _event: (self.run_selection(), "break")[1])
         self.window.bind("<Control-Shift-f>", lambda _event: (self.format_current(), "break")[1])
+        self.window.bind("<Control-Shift-v>", lambda _event: (self.validate_current(), "break")[1])
         self.window.bind("<Control-n>", lambda _event: (self.new_tab(), "break")[1])
         self.window.bind("<Control-o>", lambda _event: (self.open_file(), "break")[1])
         self.window.bind("<Control-s>", lambda _event: (self.save_current(), "break")[1])
@@ -1114,7 +1259,7 @@ class SQLWorkspaceWindow:
         tab = self._current_tab()
         enabled = tab is not None
         for widget_name in (
-            "save", "save_as", "run", "run_statement", "run_selection", "format", "find", "close", "duplicate"
+            "save", "save_as", "run", "run_statement", "run_selection", "validate", "format", "find", "close", "duplicate"
         ):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
@@ -1262,6 +1407,110 @@ class SQLWorkspaceWindow:
         self.status.set("SQL formatted. Review the result before running.")
         self._schedule_highlight(tab)
         self._update_editor_stats(tab)
+
+    def validate_current(self):
+        """Show static SQL diagnostics and let the user jump to each source location."""
+        tab = self._current_tab()
+        if not tab:
+            return []
+
+        source = tab["editor"].get("1.0", "end-1c")
+        try:
+            diagnostics = analyze_sql_diagnostics(source)
+        except (TypeError, ValueError) as exc:
+            messagebox.showwarning("SQL Diagnostics", str(exc), parent=self.window)
+            return []
+
+        counts = {
+            severity: sum(item["severity"] == severity for item in diagnostics)
+            for severity in ("Error", "Warning", "Info")
+        }
+        summary = (
+            f"{counts['Error']} error(s) · {counts['Warning']} warning(s) · "
+            f"{counts['Info']} suggestion(s)"
+        )
+        self.status.set("Static SQL analysis: " + summary)
+
+        if not diagnostics:
+            messagebox.showinfo(
+                "SQL Diagnostics",
+                "No structural issues or selected style warnings were detected.\n\n"
+                "This is a lightweight static check, not a full MySQL syntax validator.",
+                parent=self.window,
+            )
+            return []
+
+        dialog = tk.Toplevel(self.window, bg="#F5F8FC")
+        dialog.title(f"SQL Diagnostics — {tab['title']}")
+        dialog.geometry("800x360")
+        dialog.minsize(620, 260)
+        dialog.transient(self.window)
+        outer = ttk.Frame(dialog, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            outer,
+            text=summary + "  ·  Double-click a finding to jump to its location.",
+            foreground="#475569",
+        ).pack(anchor="w", pady=(0, 8))
+
+        table_frame = ttk.Frame(outer)
+        table_frame.pack(fill=tk.BOTH, expand=True)
+        columns = ("severity", "line", "column", "message")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="browse")
+        tree.heading("severity", text="Severity")
+        tree.heading("line", text="Line")
+        tree.heading("column", text="Column")
+        tree.heading("message", text="Finding")
+        tree.column("severity", width=90, stretch=False, anchor="center")
+        tree.column("line", width=60, stretch=False, anchor="e")
+        tree.column("column", width=70, stretch=False, anchor="e")
+        tree.column("message", width=540, stretch=True)
+        tree.tag_configure("Error", foreground="#B91C1C")
+        tree.tag_configure("Warning", foreground="#9A6700")
+        tree.tag_configure("Info", foreground="#2563EB")
+        scrollbar = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        for index, item in enumerate(diagnostics):
+            tree.insert(
+                "", tk.END, iid=str(index),
+                values=(item["severity"], item["line"], item["column"], item["message"]),
+                tags=(item["severity"],),
+            )
+
+        def jump_to_finding(_event=None):
+            selected = tree.selection()
+            if not selected:
+                return "break"
+            try:
+                item = diagnostics[int(selected[0])]
+                editor = tab["editor"]
+                editor.mark_set("insert", f"{item['line']}.{item['column'] - 1}")
+                editor.see("insert")
+                self.notebook.select(tab["frame"])
+                editor.focus_set()
+                self._update_current_line(tab)
+                self._update_delimiter_match(tab)
+                self._update_editor_stats(tab)
+            except (ValueError, IndexError, tk.TclError):
+                self.status.set("The selected diagnostic location is no longer available.")
+            dialog.destroy()
+            return "break"
+
+        tree.bind("<Double-1>", jump_to_finding)
+        footer = ttk.Frame(outer)
+        footer.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(
+            footer,
+            text="Static checks are advisory; the MySQL server remains the final syntax authority.",
+            foreground="#64748B",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(footer, text="Close", command=dialog.destroy).pack(side=tk.RIGHT)
+        tree.selection_set("0")
+        tree.focus("0")
+        return diagnostics
 
     def run_current(self):
         tab = self._current_tab()

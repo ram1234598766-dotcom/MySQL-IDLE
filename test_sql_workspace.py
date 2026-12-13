@@ -15,6 +15,7 @@ from sql_workspace import (
     adjust_sql_indentation,
     sql_indent_for_newline,
     find_matching_delimiter,
+    analyze_sql_diagnostics,
 )
 
 
@@ -300,6 +301,56 @@ class SQLSmartEditingTests(unittest.TestCase):
             sql_indent_for_newline("SELECT", indent_width=0)
         with self.assertRaises(TypeError):
             find_matching_delimiter(None, 0)
+
+
+class SQLDiagnosticsTests(unittest.TestCase):
+    def test_detects_unclosed_delimiters_and_quoted_strings(self):
+        findings = analyze_sql_diagnostics("SELECT ('unterminated")
+        errors = [item for item in findings if item["severity"] == "Error"]
+        messages = [item["message"] for item in errors]
+        self.assertTrue(any("Unterminated quoted string" in item for item in messages))
+        self.assertTrue(any("Unclosed opening delimiter (" in item for item in messages))
+
+    def test_detects_mismatched_and_unmatched_closing_delimiters(self):
+        findings = analyze_sql_diagnostics("SELECT ([1)]")
+        errors = [item for item in findings if item["severity"] == "Error"]
+        self.assertTrue(any("Mismatched closing delimiter" in item["message"] for item in errors))
+
+        unmatched = analyze_sql_diagnostics("SELECT 1)")
+        self.assertTrue(any("Unmatched closing delimiter" in item["message"] for item in unmatched))
+
+    def test_detects_unterminated_block_comments_and_backtick_identifiers(self):
+        comment = analyze_sql_diagnostics("SELECT 1 /* not closed")
+        self.assertTrue(any("Unterminated block comment" in item["message"] for item in comment))
+
+        tick = chr(96)
+        identifier = analyze_sql_diagnostics("SELECT " + tick + "unfinished")
+        self.assertTrue(any("Unterminated backtick identifier" in item["message"] for item in identifier))
+
+    def test_ignores_delimiters_and_null_comparisons_inside_literals_and_comments(self):
+        tick = chr(96)
+        source = (
+            "SELECT '(' AS marker, 'value = NULL' AS note FROM " + tick + "table(" + tick + "; "
+            "-- ) = NULL\n/* ( != NULL */ SELECT 1"
+        )
+        self.assertEqual(analyze_sql_diagnostics(source), [])
+
+    def test_reports_null_comparison_and_select_star_with_locations(self):
+        source = "SELECT * FROM users\nWHERE deleted_at = NULL OR created_at != NULL"
+        findings = analyze_sql_diagnostics(source)
+        warnings = [item for item in findings if item["severity"] == "Warning"]
+        suggestions = [item for item in findings if item["severity"] == "Info"]
+        self.assertEqual(len(warnings), 2)
+        self.assertEqual(len(suggestions), 1)
+        self.assertTrue(all(item["line"] == 2 for item in warnings))
+        self.assertEqual(suggestions[0]["line"], 1)
+        self.assertGreaterEqual(warnings[0]["column"], 1)
+
+    def test_diagnostics_are_bounded_and_input_is_validated(self):
+        self.assertEqual(analyze_sql_diagnostics("SELECT 1"), [])
+        with self.assertRaises(TypeError):
+            analyze_sql_diagnostics(None)
+
 
 
 if __name__ == "__main__":
