@@ -514,7 +514,7 @@ MySQL-IDLE/
 - The logical backup is a plain-text export, not an encrypted or point-in-time database snapshot. For the most consistent export, run it while writes to the database are paused. It includes base-table definitions/data and views, but not triggers, stored routines, scheduled events, users, or grants.
 - Backup export is limited to 5,000 database objects and 2 GiB per file. An over-limit or failed export is discarded without replacing an existing destination file.
 - MySQL IDLE 3.5 does not include an in-app restore wizard. Use a trusted MySQL/MariaDB administration tool to restore a backup into an empty database; protect the SQL file as sensitive data.
-- Schema comparison covers base tables and column metadata on the connected MySQL server. It does not yet compare views, indexes, foreign keys, triggers, routines, or events. Migration generation is intentionally additive-only and leaves unsupported changes for manual review.
+- Schema comparison covers base tables, column definitions, indexes, and foreign keys on the connected MySQL server. It does not yet compare views, triggers, routines, or events. Index and foreign-key differences are reported for manual review; migration generation remains intentionally additive-only and does not create or remove indexes or constraints.
 - SQL is executed using the connected database account's server-side privileges.
 - The desktop TLS compatibility default does not verify server identity unless certificate verification is enabled.
 - The Feature Governance classifier is conservative and lexical, not a complete SQL parser.
