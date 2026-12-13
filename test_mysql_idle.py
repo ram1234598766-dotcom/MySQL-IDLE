@@ -919,6 +919,28 @@ class QueryBatchOutcomeTests(unittest.TestCase):
         worker._execute_statement = execute
         return worker
 
+    def test_workspace_cancel_stops_remaining_batch_statements(self):
+        worker = self.make_worker(lambda _statement: True)
+        worker._active_lock = __import__("threading").Lock()
+        worker._active_workspace_request_id = "workspace-test"
+        worker._cancelled_workspace_request_id = None
+        calls = []
+        def execute(statement):
+            calls.append(statement)
+            if statement == "SELECT 1":
+                with worker._active_lock:
+                    worker._cancelled_workspace_request_id = "workspace-test"
+            return True
+        worker._execute_statement = execute
+        result = worker._run_query_batch(
+            ["SELECT 1", "UPDATE t SET value = 2", "SELECT 3"], stop_on_error=True
+        )
+        self.assertFalse(result["success"])
+        self.assertTrue(result["cancelled"])
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(calls, ["SELECT 1"])
+
     def test_query_batch_reports_success_count_and_elapsed_time(self):
         worker = self.make_worker(lambda _statement: True)
         result = worker._run_query_batch(["SELECT 1", "SELECT 2"], stop_on_error=True)
@@ -966,6 +988,7 @@ class WorkspaceQueryCancellationTests(unittest.TestCase):
         worker._active_lock = __import__("threading").Lock()
         worker._active_thread_id = thread_id
         worker._active_workspace_request_id = active_request_id
+        worker._cancelled_workspace_request_id = None
         worker._credentials = {
             "host": "localhost", "port": 3306, "user": "tester",
             "password": "test-only", "tls_verify": False,
@@ -991,8 +1014,9 @@ class WorkspaceQueryCancellationTests(unittest.TestCase):
         with patch.object(mysql_idle.pymysql, "connect", side_effect=AssertionError("must not connect")):
             worker._cancel_active_query(False, "workspace-7")
         self.assertEqual(emitted[0][0], "workspace_query_cancel_result")
-        self.assertIs(emitted[0][2], False)
-        self.assertIn("No query was cancelled", emitted[0][3])
+        self.assertIs(emitted[0][2], True)
+        self.assertIn("remaining statements", emitted[0][3])
+        self.assertEqual(worker._cancelled_workspace_request_id, "workspace-7")
 
     def test_matching_workspace_sends_kill_query_to_the_active_thread(self):
         worker, emitted = self.make_worker()
@@ -1017,7 +1041,8 @@ class WorkspaceQueryCancellationTests(unittest.TestCase):
         self.assertEqual(emitted[0][0], "workspace_query_cancel_result")
         self.assertEqual(emitted[0][1], "workspace-7")
         self.assertIs(emitted[0][2], True)
-        self.assertIn("Waiting for the active statement", emitted[0][3])
+        self.assertIn("remaining", emitted[0][3])
+        self.assertEqual(worker._cancelled_workspace_request_id, "workspace-7")
 
 
 if __name__ == "__main__":

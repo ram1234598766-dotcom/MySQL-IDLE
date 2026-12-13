@@ -1465,7 +1465,7 @@ class SQLWorkspaceWindow:
                 tab["execution_detail"] = "waiting for database worker"
             else:
                 tab["execution_detail"] = ""
-            if state in {"Completed", "Failed"}:
+            if state in {"Completed", "Failed", "Cancelled"}:
                 tab["execution_request_id"] = None
             if tab is self._current_tab():
                 self._display_execution_status(tab)
@@ -1503,9 +1503,11 @@ class SQLWorkspaceWindow:
             return False
         if not messagebox.askyesno(
             "Cancel running SQL query?",
-            "Send a request-scoped KILL QUERY for the active statement?\n\n"
+            "Cancel this SQL Workspace batch? MySQL will be asked to stop the active statement, "
+            "and any remaining statements will be skipped.\n\n"
             "Statements already completed are not undone. If autocommit is off, "
-            "review the transaction and roll it back if appropriate.",
+            "review the transaction and roll it back if appropriate. If the server cannot "
+            "interrupt the active statement, it may finish normally before the batch stops.",
             icon="warning", parent=self.window,
         ):
             return False
@@ -1522,7 +1524,7 @@ class SQLWorkspaceWindow:
             tab["execution_detail"] = "cancellation request was not accepted"
             self._display_execution_status(tab)
             return False
-        self.status.set("Cancellation request submitted. Waiting for MySQL and the worker result.")
+        self.status.set("Cancellation accepted. Waiting for the active statement; remaining batch statements will be skipped.")
         return True
 
     def _track_execution_submission(self, tab, submission):
