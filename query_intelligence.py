@@ -236,5 +236,6 @@ def build_schema_snapshot(database: str, table_rows: list[tuple[Any, ...]],
         "indexes": {table: list(entries.values()) for table, entries in indexes.items()},
         "foreign_keys": foreign_keys,
         "truncated": (len(table_rows) > MAX_SCHEMA_TABLES or len(column_rows) > MAX_SCHEMA_COLUMNS
-                      or len(index_rows) > MAX_SCHEMA_INDEX_ROWS),
+                      or len(index_rows) > MAX_SCHEMA_INDEX_ROWS
+                      or len(foreign_key_rows) > MAX_SCHEMA_INDEX_ROWS),
     }
