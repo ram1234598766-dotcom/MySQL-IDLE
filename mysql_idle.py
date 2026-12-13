@@ -925,11 +925,6 @@ def sanitize_connection_profiles(value):
     return clean
 
 
-def normalize_legacy_experience_preference(_value=None):
-    """Compatibility shim: MySQL IDLE now has one guided Beginner experience."""
-    return "beginner"
-
-
 def load_config():
     """Read current settings and migrate the older home-directory file once."""
     for candidate in (CONFIG_PATH, LEGACY_CONFIG_PATH):
@@ -939,8 +934,8 @@ def load_config():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 continue
-            # Older versions let users select a Developer layout. This release has
-            # one consistent guided workspace; discard that obsolete preference.
+            # Older versions persisted a selectable layout. This release has one
+            # consistent guided workspace; discard that obsolete preference.
             had_experience_preference = "experience_mode" in data
             data.pop("experience_mode", None)
             # Profiles and bookmarks are bounded, normalized, and never contain
