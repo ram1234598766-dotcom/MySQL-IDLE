@@ -78,7 +78,7 @@ class GridClipboardTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.csv"
             destination = root / "selected.csv"
-            full_value = "start\\t" + ("long-payload-" * 20) + "\\n東京, \"quoted\""
+            full_value = "start\t" + ("long-payload-" * 20) + "\n東京, \"quoted\""
             with source.open("w", newline="", encoding="utf-8-sig") as handle:
                 writer = csv.writer(handle)
                 writer.writerow(["id", "payload"])
@@ -100,7 +100,7 @@ class GridClipboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_guard_") as tmp:
             root = Path(tmp)
             source = root / "source.csv"
-            source.write_text("id\\n1\\n", encoding="utf-8")
+            source.write_text("id\n1\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "must be different"):
                 mysql_idle.export_csv_result_rows(source, source, ["id"], [0])
             destination = root / "selected.csv"
@@ -119,7 +119,7 @@ class GridClipboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_replace_") as tmp:
             root = Path(tmp)
             source = root / "source.csv"
-            source.write_text("id\\n1\\n", encoding="utf-8")
+            source.write_text("id\n1\n", encoding="utf-8")
             destination = root / "selected.csv"
             destination.write_text("keep-existing", encoding="utf-8")
             with patch.object(mysql_idle.os, "replace", side_effect=OSError("simulated replace failure")):
