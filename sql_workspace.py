@@ -821,20 +821,20 @@ class SQLWorkspaceWindow:
         shell.pack(fill=tk.BOTH, expand=True)
 
 
-            beginner_tip = ttk.Label(
-                shell,
-                text=(
-                    "Beginner tip: start with SELECT to read data. Use Run SQL (Ctrl+Enter) "
-                    "to execute, Validate SQL (Ctrl+Shift+V) to check common issues, and "
-                    "Completion (Ctrl+Space) to discover table and column names. "
-                    "High-impact changes may require Feature Governance approval."
-                ),
-                wraplength=1040, justify=tk.LEFT,
-                foreground="#475569",
-                padding=(10, 8),
-                background="#EAF3F1",
-            )
-            beginner_tip.pack(fill=tk.X, pady=(0, 8))
+        beginner_tip = ttk.Label(
+            shell,
+            text=(
+                "Beginner tip: start with SELECT to read data. Use Run SQL (Ctrl+Enter) "
+                "to execute, Validate SQL (Ctrl+Shift+V) to check common issues, and "
+                "Completion (Ctrl+Space) to discover table and column names. "
+                "High-impact changes may require Feature Governance approval."
+            ),
+            wraplength=1040, justify=tk.LEFT,
+            foreground="#475569",
+            padding=(10, 8),
+            background="#EAF3F1",
+        )
+        beginner_tip.pack(fill=tk.X, pady=(0, 8))
 
         toolbar = ttk.Frame(shell)
         toolbar.pack(fill=tk.X, pady=(0, 8))
