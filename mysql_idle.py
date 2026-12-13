@@ -37,6 +37,7 @@ Notes
 
 import csv
 import json
+import html
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -2479,7 +2480,11 @@ class MySQLIDLE:
                     analysis, elapsed, sql = event[1:]
                     self.show_explain_report(analysis, elapsed, sql)
                 elif kind == "schema_result":
-                    self.show_schema_window(event[1])
+                    if getattr(self, "_schema_diagram_requested", False):
+                        self._schema_diagram_requested = False
+                        self.show_schema_diagram_window(event[1])
+                    else:
+                        self.show_schema_window(event[1])
                 elif kind == "backup_progress":
                     progress = event[1]
                     phase = progress.get("phase", "backup")
@@ -3010,6 +3015,187 @@ class MySQLIDLE:
         ttk.Button(actions, text="Copy migration SQL", command=copy_migration).pack(side=tk.LEFT)
         ttk.Button(actions, text="Save migration .sql…", command=save_migration).pack(side=tk.LEFT, padx=6)
         ttk.Button(actions, text="Close", command=win.destroy).pack(side=tk.RIGHT)
+
+    def show_schema_diagram(self):
+        if not self.connected:
+            messagebox.showinfo("ER Diagram", "Connect to a MySQL database first.", parent=self.root)
+            return
+        if not self.current_db:
+            messagebox.showinfo("ER Diagram", "Select a database first, then open Visual ER Diagram.", parent=self.root)
+            return
+        self._schema_diagram_requested = True
+        self._queue_job("schema")
+
+    def show_schema_diagram_window(self, snapshot):
+        """Render a read-only, exportable entity-relationship diagram."""
+        tables = list(snapshot.get("tables", []))
+        foreign_keys = list(snapshot.get("foreign_keys", []))
+        if not tables:
+            messagebox.showinfo("ER Diagram", "No tables were found in this database.", parent=self.root)
+            return
+        win = tk.Toplevel(self.root)
+        win.title(f"ER Diagram - {snapshot.get('database', '')}")
+        win.geometry("1120x760")
+        win.minsize(760, 520)
+        outer = ttk.Frame(win, padding=10)
+        outer.pack(fill=tk.BOTH, expand=True)
+        toolbar = ttk.Frame(outer)
+        toolbar.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(toolbar, text=f"{snapshot.get('database', '')} · {len(tables)} tables · {len(foreign_keys)} foreign-key column(s)").pack(side=tk.LEFT)
+        canvas_frame = ttk.Frame(outer)
+        canvas_frame.pack(fill=tk.BOTH, expand=True)
+        canvas = tk.Canvas(canvas_frame, background="#f4f6fa", highlightthickness=1,
+                           highlightbackground="#cbd5e1")
+        xbar = ttk.Scrollbar(canvas_frame, orient=tk.HORIZONTAL, command=canvas.xview)
+        ybar = ttk.Scrollbar(canvas_frame, orient=tk.VERTICAL, command=canvas.yview)
+        canvas.configure(xscrollcommand=xbar.set, yscrollcommand=ybar.set)
+        xbar.pack(side=tk.BOTTOM, fill=tk.X)
+        ybar.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        node_width = 270
+        gap_x, gap_y, margin = 110, 65, 50
+        columns_per_row = 3
+        node_data = {}
+        for index, table in enumerate(tables):
+            name = str(table.get("name", ""))
+            column_list = snapshot.get("columns", {}).get(name, [])
+            indexes = snapshot.get("indexes", {}).get(name, [])
+            index_columns = {column for item in indexes for column in item.get("columns", [])}
+            height = 34 + max(1, len(column_list)) * 23 + 26
+            row, col = divmod(index, columns_per_row)
+            x = margin + col * (node_width + gap_x)
+            y = margin + row * (max(170, height) + gap_y)
+            node_data[name] = {
+                "x": x, "y": y, "width": node_width, "height": height,
+                "columns": column_list, "index_columns": index_columns,
+                "table": table,
+            }
+
+        def column_y(node, column_name):
+            for i, column in enumerate(node["columns"]):
+                if str(column.get("name", "")).casefold() == str(column_name).casefold():
+                    return node["y"] + 34 + i * 23 + 11
+            return node["y"] + 48
+
+        # Relationships are drawn first so the table cards remain legible.
+        for relation in foreign_keys:
+            source = node_data.get(relation.get("table"))
+            target = node_data.get(relation.get("referenced_table"))
+            if not source or not target:
+                continue
+            sx = source["x"] + source["width"]
+            sy = column_y(source, relation.get("column"))
+            tx = target["x"]
+            ty = column_y(target, relation.get("referenced_column"))
+            middle = (sx + tx) / 2
+            canvas.create_line(sx, sy, middle, sy, tx, ty, tx, ty,
+                               fill="#64748b", width=1.7, arrow=tk.LAST,
+                               arrowshape=(9, 11, 4), smooth=True, tags=("relationship",))
+            canvas.create_text(middle, (sy + ty) / 2 - 8,
+                               text=f"{relation.get('column')} → {relation.get('referenced_column')}",
+                               fill="#475569", font=("Segoe UI", 8),
+                               tags=("relationship-label",))
+
+        for name, node in node_data.items():
+            x, y, w, h = node["x"], node["y"], node["width"], node["height"]
+            canvas.create_rectangle(x + 3, y + 4, x + w + 3, y + h + 4,
+                                    fill="#dbe2ea", outline="", tags=("table-shadow",))
+            canvas.create_rectangle(x, y, x + w, y + h,
+                                    fill="#ffffff", outline="#94a3b8", width=1.3,
+                                    tags=("table-card",))
+            canvas.create_rectangle(x, y, x + w, y + 34,
+                                    fill="#1e3a5f", outline="#1e3a5f",
+                                    tags=("table-header",))
+            canvas.create_text(x + 12, y + 17, text=name, anchor="w",
+                               fill="#ffffff", font=("Segoe UI", 10, "bold"))
+            if not node["columns"]:
+                canvas.create_text(x + 12, y + 48, text="No column metadata",
+                                   anchor="w", fill="#64748b", font=("Segoe UI", 9))
+            for i, column in enumerate(node["columns"]):
+                cy = y + 34 + i * 23
+                col_name = str(column.get("name", ""))
+                key = str(column.get("key") or "")
+                marker = "PK" if key == "PRI" else ("UK" if key == "UNI" else ("FK" if any(
+                    r.get("table") == name and str(r.get("column", "")).casefold() == col_name.casefold()
+                    for r in foreign_keys
+                ) else ""))
+                type_name = str(column.get("type") or "")
+                canvas.create_text(x + 10, cy + 11, text=(marker + "  " if marker else "") + col_name,
+                                   anchor="w", fill="#0f172a" if marker else "#334155",
+                                   font=("Segoe UI", 9, "bold" if marker else "normal"))
+                canvas.create_text(x + w - 10, cy + 11, text=type_name[:26],
+                                   anchor="e", fill="#64748b", font=("Segoe UI", 8))
+                if i < len(node["columns"]) - 1:
+                    canvas.create_line(x + 8, cy + 22, x + w - 8, cy + 22,
+                                       fill="#e2e8f0", width=1)
+        total_width = margin * 2 + columns_per_row * node_width + (columns_per_row - 1) * gap_x
+        rows = (len(tables) + columns_per_row - 1) // columns_per_row
+        row_height = max((node["height"] for node in node_data.values()), default=170)
+        total_height = margin * 2 + rows * row_height + max(0, rows - 1) * gap_y
+        canvas.configure(scrollregion=(0, 0, total_width, total_height))
+
+        def zoom(factor):
+            canvas.scale("all", 0, 0, factor, factor)
+            region = canvas.bbox("all")
+            if region:
+                canvas.configure(scrollregion=region)
+
+        ttk.Button(toolbar, text="Zoom +", command=lambda: zoom(1.15)).pack(side=tk.RIGHT, padx=2)
+        ttk.Button(toolbar, text="Zoom −", command=lambda: zoom(1 / 1.15)).pack(side=tk.RIGHT, padx=2)
+        ttk.Button(toolbar, text="Fit", command=lambda: (canvas.xview_moveto(0), canvas.yview_moveto(0))).pack(side=tk.RIGHT, padx=2)
+
+        def export_svg():
+            path = filedialog.asksaveasfilename(
+                parent=win, title="Export ER diagram as SVG",
+                defaultextension=".svg", filetypes=[("SVG image", "*.svg")],
+                initialfile=f"{snapshot.get('database', 'schema')}-er-diagram.svg",
+            )
+            if not path:
+                return
+            parts = [
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_width}" height="{total_height}" viewBox="0 0 {total_width} {total_height}">',
+                '<rect width="100%" height="100%" fill="#f4f6fa"/>',
+            ]
+            for relation in foreign_keys:
+                source = node_data.get(relation.get("table"))
+                target = node_data.get(relation.get("referenced_table"))
+                if not source or not target:
+                    continue
+                sx = source["x"] + source["width"]
+                sy = column_y(source, relation.get("column"))
+                tx = target["x"]
+                ty = column_y(target, relation.get("referenced_column"))
+                middle = (sx + tx) / 2
+                parts.append(f'<path d="M {sx} {sy} L {middle} {sy} L {tx} {ty}" fill="none" stroke="#64748b" stroke-width="1.7"/>')
+                parts.append(f'<text x="{middle}" y="{(sy + ty) / 2 - 8}" font-size="10" fill="#475569">{html.escape(str(relation.get("column")))} → {html.escape(str(relation.get("referenced_column")))}</text>')
+            for name, node in node_data.items():
+                x, y, w, h = node["x"], node["y"], node["width"], node["height"]
+                parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="5" fill="#fff" stroke="#94a3b8"/>')
+                parts.append(f'<path d="M {x} {y+5} Q {x} {y} {x+5} {y} L {x+w-5} {y} Q {x+w} {y} {x+w} {y+5} L {x+w} {y+34} L {x} {y+34} Z" fill="#1e3a5f"/>')
+                parts.append(f'<text x="{x+12}" y="{y+22}" fill="#fff" font-size="13" font-weight="bold">{html.escape(name)}</text>')
+                for i, column in enumerate(node["columns"]):
+                    cy = y + 34 + i * 23
+                    col_name = str(column.get("name", ""))
+                    key = str(column.get("key") or "")
+                    marker = "PK" if key == "PRI" else ("UK" if key == "UNI" else ("FK" if any(
+                        r.get("table") == name and str(r.get("column", "")).casefold() == col_name.casefold()
+                        for r in foreign_keys
+                    ) else ""))
+                    label = (marker + "  " if marker else "") + col_name
+                    parts.append(f'<text x="{x+10}" y="{cy+15}" fill="#334155" font-size="11">{html.escape(label)}</text>')
+                    parts.append(f'<text x="{x+w-10}" y="{cy+15}" text-anchor="end" fill="#64748b" font-size="10">{html.escape(str(column.get("type") or "")[:26])}</text>')
+            parts.append("</svg>")
+            try:
+                Path(path).write_text("\n".join(parts), encoding="utf-8")
+            except OSError as exc:
+                messagebox.showerror("ER Diagram", f"Could not save SVG: {exc}", parent=win)
+                return
+            messagebox.showinfo("ER Diagram", "SVG diagram exported successfully.", parent=win)
+
+        ttk.Button(toolbar, text="Export SVG…", command=export_svg).pack(side=tk.RIGHT, padx=(8, 2))
+        ttk.Label(outer, text="PK = primary key · UK = unique key · FK = foreign key · Use the scrollbars to navigate.",
+                  foreground="#64748b").pack(anchor="w", pady=(8, 0))
 
     def show_schema_explorer(self):
         if not self.connected:
