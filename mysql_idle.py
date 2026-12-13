@@ -2308,6 +2308,14 @@ class DatabaseWorker(threading.Thread):
         try:
             with self.conn.cursor(pymysql.cursors.SSCursor) as cur:
                 with self._active_lock:
+                    active_request_id = self._active_workspace_request_id
+                    if (
+                        active_request_id
+                        and self._cancelled_workspace_request_id == active_request_id
+                    ):
+                        # Cancellation won the lock before this statement was
+                        # registered as active: do not dispatch SQL to MySQL.
+                        return False
                     self._active_thread_id = int(self.conn.thread_id())
                 try:
                     cur.execute(stmt)

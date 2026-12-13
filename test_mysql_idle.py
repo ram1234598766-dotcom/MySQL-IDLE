@@ -919,6 +919,27 @@ class QueryBatchOutcomeTests(unittest.TestCase):
         worker._execute_statement = execute
         return worker
 
+    def test_statement_start_guard_prevents_dispatch_after_cancel_is_accepted(self):
+        worker = mysql_idle.DatabaseWorker.__new__(mysql_idle.DatabaseWorker)
+        worker.conn = FakeConnection()
+        worker._active_lock = __import__("threading").Lock()
+        worker._active_thread_id = None
+        worker._active_workspace_request_id = "workspace-guard"
+        worker._cancelled_workspace_request_id = "workspace-guard"
+        worker.output = lambda *args, **kwargs: None
+        executed = []
+        class RecordingCursor(FakeCursor):
+            def execute(self, sql):
+                executed.append(sql)
+                super().execute(sql)
+        class RecordingConnection(FakeConnection):
+            def cursor(self, cursorclass=None):
+                return RecordingCursor([])
+        worker.conn = RecordingConnection()
+        self.assertFalse(worker._execute_statement("UPDATE important SET value = 1"))
+        self.assertEqual(executed, [])
+        self.assertIsNone(worker._active_thread_id)
+
     def test_workspace_cancel_stops_remaining_batch_statements(self):
         worker = self.make_worker(lambda _statement: True)
         worker._active_lock = __import__("threading").Lock()
