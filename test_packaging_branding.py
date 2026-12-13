@@ -212,7 +212,14 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("self.root.deiconify()", poll)
         self.assertIn("self._pending_startup_connect_error = message", poll)
         self.assertIn("self.root.after_idle(self._handle_startup_connection_failure)", poll)
-        self.assertIn("self.connect_dialog(defaults_override=defaults)", failure_flow)
+        retry_dialog_start = desktop.index("    def _open_startup_retry_connection_dialog(")
+        retry_dialog_end = desktop.index("    def _handle_startup_connection_failure(", retry_dialog_start)
+        retry_dialog = desktop[retry_dialog_start:retry_dialog_end]
+        self.assertIn(
+            "self._open_startup_retry_connection_dialog(defaults)",
+            failure_flow,
+        )
+        self.assertIn("self.connect_dialog(defaults_override=defaults)", retry_dialog)
         self.assertIn("self._startup_reveal_pending = True", connect_flow)
         self.assertNotIn("self.root.deiconify()", failure_flow + connect_flow)
         self.assertIn("if initial_page or shell_was_hidden:", connect_flow)
@@ -249,7 +256,7 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("backup_password_record(MASTER_PASSWORD_PATH)", unlock_dialog)
         self.assertIn("backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)", unlock_dialog)
         self.assertIn("self.master_password = candidate", unlock_dialog)
-        self.assertIn("root.after_idle(app.startup_authenticate)", main)
+        self.assertIn("root.after_idle(lambda: _run_startup_authentication(app, root))", main)
         self.assertNotIn("root.after_idle(app.connect_dialog)", main)
 
     def test_credential_vault_is_persisted_only_after_successful_mysql_login(self):
@@ -283,7 +290,7 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("MySQL account password", desktop)
         self.assertIn("self.logo_image = self.logo_source_image", desktop)
         self.assertNotIn(".subsample(", desktop)
-        self.assertIn("root.after_idle(app.startup_authenticate)", desktop)
+        self.assertIn("root.after_idle(lambda: _run_startup_authentication(app, root))", desktop)
         self.assertNotIn("root.after_idle(app.connect_dialog)", desktop)
         self.assertNotIn("root.after(250, self.connect_dialog)", desktop)
         self.assertIn("self.startup_connect_pending = False", desktop)

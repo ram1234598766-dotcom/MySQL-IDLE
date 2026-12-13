@@ -28,7 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Exact logo resource sync failed.' }
 & $PythonExe tools/generate_brand_assets.py
 if ($LASTEXITCODE -ne 0) { throw 'Brand asset generation failed.' }
 
-& $PythonExe -m unittest -v test_mysql_idle.py test_mobile_companion.py test_feature_governor.py test_password_auth.py test_packaging_branding.py
+& $PythonExe -m unittest discover -v
 if ($LASTEXITCODE -ne 0) { throw 'Automated tests failed; packaging was stopped.' }
 
 if (Test-Path .\build) { Remove-Item .\build -Recurse -Force }
