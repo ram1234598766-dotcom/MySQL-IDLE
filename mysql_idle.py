@@ -5899,15 +5899,28 @@ class MySQLIDLE:
         self.root.destroy()
 
 
-def _show_startup_error(title, message):
+def _show_startup_error(title, message, *, parent=None):
+    """Show a fatal startup error without creating a second Tk root unnecessarily."""
+    temp_root = None
+    dialog_parent = parent
     try:
         import tkinter.messagebox as tk_messagebox
-        temp_root = tk.Tk()
-        temp_root.withdraw()
-        tk_messagebox.showerror(title, message, parent=temp_root)
-        temp_root.destroy()
+
+        if dialog_parent is None:
+            temp_root = tk.Tk()
+            temp_root.withdraw()
+            dialog_parent = temp_root
+
+        tk_messagebox.showerror(title, message, parent=dialog_parent)
     except Exception:
+        logging.exception("Could not display startup error dialog: %s", title)
         print(f"{title}: {message}", file=os.sys.stderr)
+    finally:
+        if temp_root is not None:
+            try:
+                temp_root.destroy()
+            except Exception:
+                logging.exception("Could not destroy temporary startup error root")
 
 
 def _run_startup_authentication(app, root):
@@ -5991,24 +6004,35 @@ def main():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
+
     try:
         setup_runtime_environment()
     except Exception as exc:
         _show_startup_error(
             f"{APP_NAME} startup problem",
-            f"The application could not prepare its per-user settings/log directory or temporary storage.\n\n{exc}\n\nTry running from a Windows account with a writable AppData folder.",
+            f"The application could not prepare its per-user settings/log directory or temporary storage.\\n\\n{exc}\\n\\nTry running from a Windows account with a writable AppData folder.",
         )
         return
+
     if pymysql is None:
         if PYMYSQL_IMPORT_ERROR is not None:
-            logging.error("PyMySQL could not be imported: %s", PYMYSQL_IMPORT_ERROR,
-                          exc_info=(type(PYMYSQL_IMPORT_ERROR), PYMYSQL_IMPORT_ERROR, PYMYSQL_IMPORT_ERROR.__traceback__))
+            logging.error(
+                "PyMySQL could not be imported: %s",
+                PYMYSQL_IMPORT_ERROR,
+                exc_info=(
+                    type(PYMYSQL_IMPORT_ERROR),
+                    PYMYSQL_IMPORT_ERROR,
+                    PYMYSQL_IMPORT_ERROR.__traceback__,
+                ),
+            )
         _show_startup_error(
             f"{APP_NAME} dependency missing",
-            "The MySQL driver could not be loaded. If you are running from source, open a terminal in the app folder and run:\n\npython -m pip install -r requirements.txt\n\nIf you are using the packaged EXE, reinstall the complete application folder from the official build package.",
+            "The MySQL driver could not be loaded. If you are running from source, open a terminal in the app folder and run:\\n\\npython -m pip install -r requirements.txt\\n\\nIf you are using the packaged EXE, reinstall the complete application folder from the official build package.",
         )
         return
+
     logging.info("Starting %s %s", APP_NAME, APP_VERSION)
+    root = None
     try:
         root = tk.Tk()
         root.withdraw()
@@ -6022,8 +6046,14 @@ def main():
         logging.exception("Fatal application startup/runtime error")
         _show_startup_error(
             f"{APP_NAME} could not start",
-            f"{exc}\n\nA diagnostic log was written to:\n{LOG_DIR / 'application.log'}",
+            f"{exc}\\n\\nA diagnostic log was written to:\\n{LOG_DIR / 'application.log'}",
+            parent=root,
         )
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                logging.exception("Could not clean up the root window after a fatal startup error")
 
 
 if __name__ == "__main__":
