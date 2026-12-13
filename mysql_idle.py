@@ -2881,8 +2881,8 @@ class MySQLIDLE:
             bg="#1B2B40", fg="#D8E2ED", font=("Segoe UI", 8, "bold"),
         ).pack(side=tk.LEFT)
 
-        # Hairline accent, not a saturated full-width navigation strip.
-        tk.Frame(self.root, bg="#2B8A80", height=2, bd=0).pack(side=tk.TOP, fill=tk.X)
+        # A quiet neutral divider keeps the header separate without a colored strip.
+        tk.Frame(self.root, bg=colors["border"], height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
 
         # Two carefully grouped rows keep frequent actions discoverable without a ribbon of buttons.
         navigation = tk.Frame(self.root, bg=colors["window"], padx=16, pady=11, bd=0)
@@ -2921,7 +2921,7 @@ class MySQLIDLE:
             )
             card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
             tk.Label(
-                card, text=title, bg=colors["surface"], fg="#7B899B",
+                card, text=title, bg=colors["surface"], fg=colors["muted"],
                 font=("Segoe UI", 8, "bold"), anchor="w",
             ).pack(side=tk.TOP, anchor="w", pady=(0, 5))
             controls = tk.Frame(card, bg=colors["surface"], bd=0)
@@ -2969,7 +2969,7 @@ class MySQLIDLE:
             anchor="w", padx=4, font=("Segoe UI", 9),
         ).pack(side=tk.LEFT)
         tk.Label(
-            status, textvariable=self.hint_var, bg=colors["surface"], fg="#8491A2",
+            status, textvariable=self.hint_var, bg=colors["surface"], fg=colors["muted"],
             anchor="e", padx=4, font=("Segoe UI", 9),
         ).pack(side=tk.RIGHT)
 
@@ -2991,7 +2991,7 @@ class MySQLIDLE:
         ).pack(side=tk.LEFT)
         tk.Label(
             console_header, text="Interactive MySQL / MariaDB session",
-            bg=colors["surface"], fg="#8A97A8", font=("Segoe UI", 8), anchor="e",
+            bg=colors["surface"], fg=colors["muted"], font=("Segoe UI", 8), anchor="e",
         ).pack(side=tk.RIGHT)
         tk.Frame(shell_surface, bg="#EDF1F5", height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
 
