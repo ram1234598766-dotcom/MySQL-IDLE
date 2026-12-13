@@ -184,9 +184,9 @@ The desktop app uses a two-stage startup flow.
 - **First launch:** create and confirm a master password of at least 10 characters, then enter the initial MySQL host, port, username, database and MySQL account password in the same setup window.
 - **After setup:** the MySQL account credentials are saved in a separate AES-256-GCM encrypted vault. The encryption key is derived from the master password using PBKDF2-HMAC-SHA256. The raw master password and raw MySQL password are never written to settings.json.
 - **Every later launch:** the dedicated **Unlock MySQL IDLE** window asks only for the master password. After successful verification, the app decrypts the saved credential vault and reconnects to MySQL automatically. It does not ask for the MySQL account password again.
-- **Existing installations:** the first launch after upgrading from a version that did not have an encrypted credential vault asks for the MySQL account password once after master-password unlock. A successful connection creates the vault; subsequent launches use the master-only flow.
+- **Existing installations:** the first launch after upgrading from a version that did not have an encrypted credential vault shows the MySQL account-password field beside the master-password field once. A successful connection creates the vault; subsequent launches ask only for the master password.
 - **Change database credentials:** use **File → Connect** or **Ctrl+N**. After the new connection succeeds, the encrypted vault is updated. Named connection profiles continue to store only non-secret server settings.
-- **Connection failure:** the app opens the connection form with the saved details so you can correct the MySQL host, username or password. A failed attempt does not replace the existing encrypted vault.
+- **Connection failure:** the app opens the connection form with the saved details so you can correct the MySQL host, username or password. A failed attempt does not create or replace the encrypted vault.
 - The master password is also used to authenticate Android pairing. It is never sent to MySQL as a database credential.
 
 Keep both passwords safe. If the master password is lost, the encrypted MySQL credential vault cannot be decrypted with it.
