@@ -453,10 +453,11 @@ class SQLWorkspaceWindow:
                     parent=self.window,
                 )
                 if choice is None:
-                    return
+                    return False
                 if choice and not self._save_tab(tab):
-                    return
+                    return False
             self.notebook.forget(tab["frame"])
             self.tabs.remove(tab)
             tab["frame"].destroy()
         self.window.destroy()
+        return True
