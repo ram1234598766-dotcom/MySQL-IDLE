@@ -925,6 +925,15 @@ def sanitize_connection_profiles(value):
     return clean
 
 
+def normalize_experience_mode(value):
+    """Return a supported UI experience mode, defaulting safely to Beginner."""
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"beginner", "developer"}:
+            return normalized
+    return "beginner"
+
+
 def load_config():
     """Read current settings and migrate the older home-directory file once."""
     for candidate in (CONFIG_PATH, LEGACY_CONFIG_PATH):
@@ -934,6 +943,7 @@ def load_config():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 continue
+            data["experience_mode"] = normalize_experience_mode(data.get("experience_mode"))
             # Profiles and bookmarks are bounded, normalized, and never contain
             # connection passwords. Bookmarks are user-saved plain SQL text.
             if "connection_profiles" in data:
@@ -2760,6 +2770,8 @@ class MySQLIDLE:
     def __init__(self, root):
         self.root = root
         self.cfg = load_config()
+        self.experience_mode = normalize_experience_mode(self.cfg.get("experience_mode"))
+        self.experience_mode_var = tk.StringVar(value=self.experience_mode)
         if not SAVE_HISTORY:
             self.cfg.pop("history", None)
 
@@ -2892,6 +2904,21 @@ class MySQLIDLE:
         view_m.add_command(label="Reset Zoom", accelerator="Ctrl+0", command=self.reset_zoom)
         bar.add_cascade(label="View", menu=view_m)
 
+        experience_m = tk.Menu(bar, tearoff=0)
+        experience_m.add_radiobutton(
+            label="Beginner experience",
+            variable=self.experience_mode_var,
+            value="beginner",
+            command=lambda: self.set_experience_mode("beginner"),
+        )
+        experience_m.add_radiobutton(
+            label="Developer experience",
+            variable=self.experience_mode_var,
+            value="developer",
+            command=lambda: self.set_experience_mode("developer"),
+        )
+        bar.add_cascade(label="Experience", menu=experience_m)
+
         opt_m = tk.Menu(bar, tearoff=0)
         opt_m.add_checkbutton(label="Auto-commit", variable=self.autocommit, command=self.toggle_autocommit)
         bar.add_cascade(label="Options", menu=opt_m)
@@ -2907,6 +2934,7 @@ class MySQLIDLE:
         bar.add_cascade(label="Tools", menu=tools_m)
 
         help_m = tk.Menu(bar, tearoff=0)
+        help_m.add_command(label="Beginner's Guide / SQL Basics", command=self.show_beginner_guide)
         help_m.add_command(label="Commands and Keys", command=self.menu_help)
         help_m.add_command(label="Check Environment", command=self.show_diagnostics)
         help_m.add_command(label="About", command=self.menu_about)
@@ -2984,6 +3012,8 @@ class MySQLIDLE:
         navigation = tk.Frame(self.root, bg=colors["window"], padx=16, pady=11, bd=0)
         navigation.pack(side=tk.TOP, fill=tk.X)
         self.toolbar_frame = navigation
+        self.developer_toolbar = tk.Frame(navigation, bg=colors["window"], bd=0)
+        self.developer_toolbar.pack(side=tk.TOP, fill=tk.X)
 
         def quick_action(parent, text, command, primary=False):
             normal_bg, normal_fg = _toolbar_button_colors(primary=primary, hovered=False)
@@ -3028,7 +3058,7 @@ class MySQLIDLE:
                 )
             return card
 
-        first_row = tk.Frame(navigation, bg=colors["window"], bd=0)
+        first_row = tk.Frame(self.developer_toolbar, bg=colors["window"], bd=0)
         first_row.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
         action_group(first_row, "SESSION", (
             ("Connect", self.connect_dialog, True),
@@ -3040,7 +3070,7 @@ class MySQLIDLE:
             ("Explain SELECT", self.explain_current_query, False),
         )).pack_configure(padx=(0, 0))
 
-        second_row = tk.Frame(navigation, bg=colors["window"], bd=0)
+        second_row = tk.Frame(self.developer_toolbar, bg=colors["window"], bd=0)
         second_row.pack(side=tk.TOP, fill=tk.X)
         action_group(second_row, "DATABASE", (
             ("Database Dashboard", self.show_database_dashboard, False),
@@ -3051,6 +3081,54 @@ class MySQLIDLE:
             ("Feature Governance", self.show_feature_governance, False),
             ("Mobile Companion", self.show_mobile_companion, False),
         )).pack_configure(padx=(0, 0))
+
+        self.beginner_guide_frame = tk.Frame(
+            navigation, bg=colors["surface"], padx=14, pady=11,
+            highlightthickness=1, highlightbackground=colors["border"],
+        )
+        beginner_heading = tk.Frame(self.beginner_guide_frame, bg=colors["surface"])
+        beginner_heading.pack(fill=tk.X)
+        tk.Label(
+            beginner_heading, text="START HERE",
+            bg=colors["surface"], fg=colors["accent"],
+            font=("Segoe UI", 8, "bold"), anchor="w",
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            beginner_heading, text="A guided workspace for learning SQL",
+            bg=colors["surface"], fg=colors["ink"],
+            font=("Segoe UI", 11, "bold"), anchor="w",
+        ).pack(side=tk.LEFT, padx=(10, 0))
+        tk.Label(
+            self.beginner_guide_frame,
+            text="Connect to your database, explore its tables, then try a read-only example. "
+                 "Advanced tools remain available from the menus.",
+            bg=colors["surface"], fg=colors["muted"],
+            font=("Segoe UI", 9), anchor="w", justify=tk.LEFT,
+        ).pack(fill=tk.X, pady=(4, 9))
+        beginner_actions = tk.Frame(self.beginner_guide_frame, bg=colors["surface"])
+        beginner_actions.pack(fill=tk.X)
+        quick_action(
+            beginner_actions, "1  Connect to MySQL", self.connect_dialog, primary=True
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self.beginner_explore_button = quick_action(
+            beginner_actions, "2  Explore tables", self.show_schema_explorer
+        )
+        self.beginner_explore_button.configure(state=tk.DISABLED)
+        self.beginner_explore_button.pack(side=tk.LEFT, padx=(0, 6))
+        quick_action(
+            beginner_actions, "3  Try a safe query", self.insert_beginner_query
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        quick_action(
+            beginner_actions, "SQL basics", self.show_beginner_guide
+        ).pack(side=tk.LEFT)
+        beginner_tip = tk.Label(
+            self.beginner_guide_frame,
+            text="Tip: SQL statements end with a semicolon (;). Press Enter to run the current statement. "
+                 "High-impact changes are reviewed by Feature Governance.",
+            bg=colors["surface"], fg="#64748B",
+            font=("Segoe UI", 8), anchor="w", justify=tk.LEFT,
+        )
+        beginner_tip.pack(fill=tk.X, pady=(8, 0))
 
         # A dedicated, quiet connection bar keeps detail visible without competing with the shell.
         status = tk.Frame(
@@ -3125,6 +3203,7 @@ class MySQLIDLE:
         self.context_menu.add_command(label="Format SQL Input", command=self.format_sql_input)
         self.context_menu.add_separator()
         self.context_menu.add_command(label="Clear Shell", command=self.clear_shell)
+        self.set_experience_mode(self.experience_mode, persist=False, announce=False)
 
     def bind_keys(self):
         t = self.text
@@ -4909,6 +4988,107 @@ class MySQLIDLE:
         )
         if not self._closing:
             self.with_output(lambda: self.write("Android / Mobile Companion stopped; paired sessions were closed.\n", "info"))
+
+    def set_experience_mode(self, mode, *, persist=True, announce=True):
+        """Switch between the guided Beginner layout and the full Developer toolbar."""
+        selected = normalize_experience_mode(mode)
+        self.experience_mode = selected
+        self.experience_mode_var.set(selected)
+        if persist:
+            self.cfg["experience_mode"] = selected
+            try:
+                save_config(self.cfg)
+            except OSError as exc:
+                logging.exception("Could not save the experience-mode preference")
+                messagebox.showwarning(
+                    "Experience preference not saved",
+                    "The layout changed, but MySQL IDLE could not save this preference.\\n\\n"
+                    + str(exc),
+                    parent=self.root,
+                )
+
+        beginner_panel = getattr(self, "beginner_guide_frame", None)
+        developer_toolbar = getattr(self, "developer_toolbar", None)
+        if beginner_panel is not None and developer_toolbar is not None:
+            try:
+                beginner_panel.pack_forget()
+                developer_toolbar.pack_forget()
+                if selected == "beginner":
+                    beginner_panel.pack(side=tk.TOP, fill=tk.X)
+                else:
+                    developer_toolbar.pack(side=tk.TOP, fill=tk.X)
+            except tk.TclError:
+                pass
+
+        if announce and hasattr(self, "hint_var"):
+            self.hint_var.set(
+                "Beginner experience enabled · guided steps and SQL examples are shown."
+                if selected == "beginner"
+                else "Developer experience enabled · full SQL and administration toolbar shown."
+            )
+
+    def insert_beginner_query(self):
+        """Insert a safe server-information SELECT without executing it automatically."""
+        sample = (
+            "SELECT VERSION() AS mysql_version, "
+            "DATABASE() AS current_database, "
+            "CURRENT_USER() AS connected_account;"
+        )
+        self.set_input(sample)
+        self.hint_var.set("Example inserted. Review it, then press Enter to execute this read-only SELECT.")
+        self.text.focus_set()
+
+    def show_beginner_guide(self):
+        """Show a concise guided introduction and starter SQL examples."""
+        win = tk.Toplevel(self.root, bg="white", padx=18, pady=16)
+        win.title("MySQL IDLE — Beginner's Guide")
+        win.geometry("720x600")
+        win.minsize(620, 480)
+        win.transient(self.root)
+
+        tk.Label(
+            win, text="Your first steps with MySQL IDLE",
+            bg="white", fg="#172536", font=("Segoe UI", 17, "bold"), anchor="w",
+        ).pack(fill=tk.X)
+        tk.Label(
+            win,
+            text="You can learn the basics here and switch to Developer experience at any time. "
+                 "The advanced menus and security controls are never removed.",
+            bg="white", fg="#64748B", wraplength=680, justify=tk.LEFT,
+        ).pack(fill=tk.X, pady=(5, 14))
+
+        steps = (
+            ("1. Connect", "Choose File → Connect or use the Connect button. Select a database if you want it as the default."),
+            ("2. Explore", "Open Database → Schema Explorer to inspect tables, columns, indexes and a small row preview."),
+            ("3. Write a query", "Enter a SELECT statement in the console below the toolbar. End it with a semicolon and press Enter."),
+            ("4. Use the SQL Workspace", "Open Tools → SQL Workspace for saved .sql files, multiple tabs, completion, formatting and validation."),
+            ("5. Review before changing data", "INSERT, UPDATE, DELETE, schema changes and administrative statements may need confirmation or may be blocked by Feature Governance."),
+        )
+        for heading, description in steps:
+            card = tk.Frame(
+                win, bg="#F8FAFC", padx=11, pady=8,
+                highlightthickness=1, highlightbackground="#E2E8F0",
+            )
+            card.pack(fill=tk.X, pady=4)
+            tk.Label(
+                card, text=heading, bg="#F8FAFC", fg="#172536",
+                font=("Segoe UI", 10, "bold"), anchor="w",
+            ).pack(fill=tk.X)
+            tk.Label(
+                card, text=description, bg="#F8FAFC", fg="#475569",
+                font=("Segoe UI", 9), anchor="w", justify=tk.LEFT, wraplength=650,
+            ).pack(fill=tk.X, pady=(3, 0))
+
+        actions = tk.Frame(win, bg="white")
+        actions.pack(fill=tk.X, pady=(12, 0))
+        ttk.Button(
+            actions, text="Insert a safe example query",
+            command=lambda: (self.insert_beginner_query(), win.destroy()),
+        ).pack(side=tk.LEFT)
+        ttk.Button(actions, text="Open SQL Workspace", command=self.show_sql_workspace).pack(
+            side=tk.LEFT, padx=(8, 0)
+        )
+        ttk.Button(actions, text="Close", command=win.destroy).pack(side=tk.RIGHT)
 
     def menu_help(self):
         self.with_output(self.show_help)
