@@ -22,6 +22,9 @@ class _FakeRoot:
     def lift(self):
         self.lifted = True
 
+    def withdraw(self):
+        pass
+
     def destroy(self):
         self.destroyed = True
 
