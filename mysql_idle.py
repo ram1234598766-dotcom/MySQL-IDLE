@@ -2984,10 +2984,16 @@ class MySQLIDLE:
         tk.Label(
             header_meta, text="DESKTOP EDITION", bg=colors["header"], fg="#8FA4BC",
             font=("Segoe UI", 8, "bold"), anchor="e",
-        ).pack(anchor="e", pady=(0, 4))
+        ).pack(anchor="e", pady=(0, 2))
+        self.experience_mode_caption = tk.StringVar(value="")
         tk.Label(
-            header_meta, text=f"VERSION {APP_VERSION}", bg=colors["header"], fg="#DCE6F2",
-            font=("Segoe UI", 9, "bold"), anchor="e",
+            header_meta, textvariable=self.experience_mode_caption,
+            bg=colors["header"], fg="#DCE6F2",
+            font=("Segoe UI", 8, "bold"), anchor="e",
+        ).pack(anchor="e", pady=(0, 2))
+        tk.Label(
+            header_meta, text=f"VERSION {APP_VERSION}", bg=colors["header"], fg="#A9B8CB",
+            font=("Segoe UI", 8, "bold"), anchor="e",
         ).pack(anchor="e")
 
         state_chip = tk.Frame(
@@ -5040,6 +5046,10 @@ class MySQLIDLE:
                     developer_toolbar.pack(side=tk.TOP, fill=tk.X)
             except tk.TclError:
                 pass
+
+        mode_caption = getattr(self, "experience_mode_caption", None)
+        if mode_caption is not None:
+            mode_caption.set("BEGINNER EXPERIENCE" if selected == "beginner" else "DEVELOPER EXPERIENCE")
 
         if announce and hasattr(self, "hint_var"):
             self.hint_var.set(
