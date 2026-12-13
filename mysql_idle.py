@@ -2263,7 +2263,8 @@ class DatabaseWorker(threading.Thread):
         with self.conn.cursor() as cur:
             for table in source_only:
                 cur.execute(
-                    f"SHOW CREATE TABLE {source['database_sql']}.{quote_schema_identifier(table)}"  # nosec B608 - schema and table identifiers are validated and backtick-quoted.
+                    # Schema and table identifiers are validated and backtick-quoted.
+                    f"SHOW CREATE TABLE {source['database_sql']}.{quote_schema_identifier(table)}"  # nosec B608
                 )
                 row = cur.fetchone()
                 if row and len(row) > 1 and isinstance(row[1], str):
@@ -2554,7 +2555,8 @@ class DatabaseWorker(threading.Thread):
                         control_options["ssl_ca"] = credentials["ssl_ca"]
                 control = pymysql.connect(**control_options)
                 with control.cursor() as cur:
-                    cur.execute(f"KILL QUERY {int(thread_id)}")  # nosec B608 - thread_id is converted to an integer before SQL construction.
+                    # Thread ID is converted to an integer before SQL construction.
+                    cur.execute(f"KILL QUERY {int(thread_id)}")  # nosec B608
                 message = (
                     "Cancellation accepted. MySQL KILL QUERY was sent; any remaining "
                     "statements in this workspace batch will be skipped."
@@ -4189,7 +4191,8 @@ class MySQLIDLE:
             return
         quoted_database = quote_schema_identifier(str(database))
         quoted_table = quote_schema_identifier(str(table_name))
-        self.inject(f"SELECT * FROM {quoted_database}.{quoted_table} LIMIT 100;")
+        # Both identifiers are validated and backtick-quoted by quote_schema_identifier.
+        self.inject(f"SELECT * FROM {quoted_database}.{quoted_table} LIMIT 100;")  # nosec B608
 
     def show_schema_explorer(self):
         if not self.connected:
@@ -4292,8 +4295,7 @@ class MySQLIDLE:
             if not name:
                 messagebox.showinfo("Schema Explorer", "Select a table or one of its columns.", parent=win)
                 return
-            tick = chr(96)
-            quoted = tick + name.replace(tick, tick + tick) + tick
+            quoted = quote_schema_identifier(str(name))
             self.inject(f"DESCRIBE {quoted};")
 
         def preview_selected():
@@ -4301,10 +4303,10 @@ class MySQLIDLE:
             if not name:
                 messagebox.showinfo("Schema Explorer", "Select a table or one of its columns.", parent=win)
                 return
-            tick = chr(96)
-            database = str(snapshot.get("database", "")).replace(tick, tick + tick)
-            table_name = name.replace(tick, tick + tick)
-            self.inject(f"SELECT * FROM {tick}{database}{tick}.{tick}{table_name}{tick} LIMIT 100;")
+            database = quote_schema_identifier(str(snapshot.get("database", "")))
+            table_name = quote_schema_identifier(str(name))
+            # Preview identifiers are validated and backtick-quoted before interpolation.
+            self.inject(f"SELECT * FROM {database}.{table_name} LIMIT 100;")  # nosec B608
 
         tree.bind("<Double-1>", lambda _event: describe_selected())
         search_var.trace_add("write", populate)

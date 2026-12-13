@@ -48,7 +48,8 @@ def _write_insert(write, database, table, columns, escaped_rows):
     if not escaped_rows:
         return
     column_list = ", ".join(quote_identifier(column) for column in columns)
-    prefix = f"INSERT INTO {quote_identifier(database)}.{quote_identifier(table)} ({column_list}) VALUES\n"
+    # Identifiers are individually validated and backtick-quoted; values were driver-escaped above.
+    prefix = f"INSERT INTO {quote_identifier(database)}.{quote_identifier(table)} ({column_list}) VALUES\n"  # nosec B608
     write(prefix + ",\n".join(escaped_rows) + ";\n")
 
 
@@ -154,7 +155,8 @@ def write_database_backup(connection, database: str, destination, *,
             for index, (table, _kind) in enumerate(base_tables, start=1):
                 table_sql = quote_identifier(table)
                 with connection.cursor() as metadata:
-                    metadata.execute(f"SHOW CREATE TABLE {database_sql}.{table_sql}")  # nosec B608 - both identifiers come from quote_identifier.
+                    # Both identifiers are validated and backtick-quoted by quote_identifier.
+                    metadata.execute(f"SHOW CREATE TABLE {database_sql}.{table_sql}")  # nosec B608
                     definition = metadata.fetchone()
                 if not definition or len(definition) < 2 or not isinstance(definition[1], str):
                     raise DatabaseBackupError(f"MySQL did not return CREATE TABLE for {table!r}.")
@@ -193,7 +195,8 @@ def write_database_backup(connection, database: str, destination, *,
                 column_sql = ", ".join(quote_identifier(column) for column in columns)
                 with connection.cursor(data_cursor_class) as cursor:
                     cursor.execute(
-                        f"SELECT {column_sql} FROM {database_sql}.{table_sql}"  # nosec B608 - columns and table identifiers are individually backtick-quoted.
+                        # Column and table identifiers were validated and backtick-quoted above.
+                        f"SELECT {column_sql} FROM {database_sql}.{table_sql}"  # nosec B608
                     )
                     if not cursor.description:
                         raise DatabaseBackupError(
@@ -246,7 +249,8 @@ def write_database_backup(connection, database: str, destination, *,
             for index, (view, _kind) in enumerate(views, start=1):
                 view_sql = quote_identifier(view)
                 with connection.cursor() as metadata:
-                    metadata.execute(f"SHOW CREATE VIEW {database_sql}.{view_sql}")  # nosec B608 - both identifiers come from quote_identifier.
+                    # Both identifiers are validated and backtick-quoted by quote_identifier.
+                    metadata.execute(f"SHOW CREATE VIEW {database_sql}.{view_sql}")  # nosec B608
                     definition = metadata.fetchone()
                 if not definition or len(definition) < 2 or not isinstance(definition[1], str):
                     raise DatabaseBackupError(f"MySQL did not return CREATE VIEW for {view!r}.")
