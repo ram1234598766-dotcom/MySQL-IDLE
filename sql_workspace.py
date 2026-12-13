@@ -317,6 +317,17 @@ def find_matching_delimiter(source, cursor_offset):
     return None
 
 
+def extract_sql_selection(source, start_offset, end_offset):
+    """Return an exact SQL selection after validating character offsets."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    if type(start_offset) is not int or type(end_offset) is not int:
+        raise TypeError("Selection offsets must be integers.")
+    if start_offset < 0 or end_offset < start_offset or end_offset > len(source):
+        raise ValueError("SQL selection offsets are outside the source text.")
+    return source[start_offset:end_offset]
+
+
 def sanitize_sql_bookmarks(value):
     """Return bounded, de-duplicated bookmarks containing only name and SQL text."""
     if not isinstance(value, (list, tuple)):
@@ -407,6 +418,7 @@ class SQLWorkspaceWindow:
             ("Save", self.save_current, "save_button"),
             ("Save As…", self.save_current_as, "save_as_button"),
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
+            ("Run Selection", self.run_selection, "run_selection_button"),
             ("Format", self.format_current, "format_button"),
             ("Comment  (Ctrl+/)", self.toggle_comment, "comment_button"),
             ("Find / Replace  (Ctrl+F)", self.toggle_find, "find_button"),
@@ -472,6 +484,8 @@ class SQLWorkspaceWindow:
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
         self.window.bind("<Control-Return>", lambda _event: (self.run_current(), "break")[1])
         self.window.bind("<Control-KP_Enter>", lambda _event: (self.run_current(), "break")[1])
+        self.window.bind("<Control-Shift-Return>", lambda _event: (self.run_selection(), "break")[1])
+        self.window.bind("<Control-Shift-KP_Enter>", lambda _event: (self.run_selection(), "break")[1])
         self.window.bind("<Control-Shift-f>", lambda _event: (self.format_current(), "break")[1])
         self.window.bind("<Control-n>", lambda _event: (self.new_tab(), "break")[1])
         self.window.bind("<Control-o>", lambda _event: (self.open_file(), "break")[1])
@@ -913,6 +927,8 @@ class SQLWorkspaceWindow:
         editor.bind("<<Modified>>", lambda _event, item=tab: self._on_editor_modified(item))
         editor.bind("<Control-Return>", lambda _event: (self.run_current(), "break")[1])
         editor.bind("<Control-KP_Enter>", lambda _event: (self.run_current(), "break")[1])
+        editor.bind("<Control-Shift-Return>", lambda _event: (self.run_selection(), "break")[1])
+        editor.bind("<Control-Shift-KP_Enter>", lambda _event: (self.run_selection(), "break")[1])
         if content:
             self._set_tab_content(tab, content, path=path, title=title)
         else:
@@ -926,7 +942,7 @@ class SQLWorkspaceWindow:
     def _refresh_controls(self):
         tab = self._current_tab()
         enabled = tab is not None
-        for widget_name in ("save", "save_as", "run", "format", "find", "close"):
+        for widget_name in ("save", "save_as", "run", "run_selection", "format", "find", "close"):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
                 widget.configure(state=tk.NORMAL if enabled else tk.DISABLED)
@@ -1043,6 +1059,41 @@ class SQLWorkspaceWindow:
             self.status.set(f"Submitted SQL from {tab['title']} to the guarded database worker.")
         else:
             self.status.set("SQL was not submitted. Check the MySQL IDLE shell for the connection or policy message.")
+
+    def run_selection(self):
+        """Submit only the highlighted SQL through the app's guarded execution path."""
+        tab = self._current_tab()
+        if not tab:
+            return False
+
+        editor = tab["editor"]
+        source = editor.get("1.0", "end-1c")
+        try:
+            start_count = editor.count("1.0", "sel.first", "chars")
+            end_count = editor.count("1.0", "sel.last", "chars")
+            if not start_count or not end_count:
+                raise tk.TclError("No selection")
+            selected_sql = extract_sql_selection(
+                source, int(start_count[0]), int(end_count[0])
+            )
+        except (tk.TclError, TypeError, ValueError, IndexError):
+            self.status.set("Select the SQL to run. The full tab was not submitted.")
+            return False
+
+        if not selected_sql.strip():
+            self.status.set("The selected text is empty. The full tab was not submitted.")
+            return False
+
+        submitted = self.run_sql(selected_sql, f"{tab['title']} (selection)")
+        if submitted:
+            self.status.set(
+                f"Submitted selected SQL from {tab['title']} to the guarded database worker."
+            )
+        else:
+            self.status.set(
+                "Selected SQL was not submitted. Check the MySQL IDLE shell for the connection or policy message."
+            )
+        return bool(submitted)
 
     def _save_bookmarks(self):
         self.config["sql_bookmarks"] = sanitize_sql_bookmarks(self.bookmarks)

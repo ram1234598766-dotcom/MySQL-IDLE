@@ -5,6 +5,7 @@ from sql_workspace import (
     MAX_SQL_BOOKMARKS,
     MAX_SQL_BOOKMARK_CHARS,
     delete_sql_bookmark,
+    extract_sql_selection,
     sanitize_sql_bookmarks,
     sql_highlight_spans,
     upsert_sql_bookmark,
@@ -13,6 +14,36 @@ from sql_workspace import (
     sql_indent_for_newline,
     find_matching_delimiter,
 )
+
+
+class SQLSelectionTests(unittest.TestCase):
+    def test_extract_returns_only_the_exact_selected_range(self):
+        source = "SELECT 1;\n\nUPDATE accounts SET active = 1;"
+        start = source.index("UPDATE")
+        end = len(source)
+        self.assertEqual(
+            extract_sql_selection(source, start, end),
+            "UPDATE accounts SET active = 1;",
+        )
+
+    def test_extract_preserves_partial_statements_and_whitespace(self):
+        source = "  SELECT 1;  "
+        self.assertEqual(extract_sql_selection(source, 2, 11), "SELECT 1;")
+
+    def test_extract_allows_empty_selection_but_rejects_invalid_offsets(self):
+        self.assertEqual(extract_sql_selection("SELECT 1", 3, 3), "")
+        for start, end in ((-1, 1), (4, 3), (0, 9)):
+            with self.subTest(start=start, end=end):
+                with self.assertRaises(ValueError):
+                    extract_sql_selection("SELECT 1", start, end)
+
+    def test_extract_rejects_non_text_and_non_integer_offsets(self):
+        with self.assertRaises(TypeError):
+            extract_sql_selection(None, 0, 0)
+        with self.assertRaises(TypeError):
+            extract_sql_selection("SELECT 1", True, 1)
+        with self.assertRaises(TypeError):
+            extract_sql_selection("SELECT 1", 0, 1.0)
 
 
 class SQLBookmarkTests(unittest.TestCase):
