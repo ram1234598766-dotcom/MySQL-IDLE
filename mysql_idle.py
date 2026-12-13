@@ -54,6 +54,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sql_formatter import format_sql
+from sql_workspace import SQLWorkspaceWindow, sanitize_sql_bookmarks
 from query_intelligence import (
     MAX_SCHEMA_TABLES, MAX_SCHEMA_COLUMNS, MAX_SCHEMA_INDEX_ROWS,
     QueryIntelligenceError, build_explain_sql, build_schema_snapshot,
@@ -163,6 +164,8 @@ SAVE_HISTORY = os.environ.get("MYSQLIDLE_SAVE_HISTORY", "").strip().lower() in {
 MAX_HISTORY = 200
 TLS_PREFERENCE_SCHEMA_VERSION = 3
 DEFAULT_MYSQL_TLS_VERIFY = False
+MAX_CONNECTION_PROFILES = 20
+MAX_CONNECTION_PROFILE_NAME = 48
 MAX_SHELL_LINES = 20000
 FETCH_BATCH_SIZE = 512
 MAX_COMPLETION_IDENTIFIERS = 20000
@@ -340,6 +343,53 @@ def fmt_error(exc):
     return f"ERROR: {exc}"
 
 
+def sanitize_connection_profiles(value):
+    """Keep only bounded, non-secret connection profile fields."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    clean = []
+    seen = set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        host = item.get("host")
+        if not isinstance(name, str) or not isinstance(host, str):
+            continue
+        name = name.strip()
+        host = host.strip()
+        key = name.casefold()
+        if not name or len(name) > MAX_CONNECTION_PROFILE_NAME or not host or len(host) > 255 or key in seen:
+            continue
+        try:
+            port = int(str(item.get("port", 3306)).strip())
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= port <= 65535:
+            continue
+        user = item.get("user", "")
+        database = item.get("database", "")
+        ssl_ca = item.get("ssl_ca", "")
+        if not isinstance(user, str) or not isinstance(database, str) or not isinstance(ssl_ca, str):
+            continue
+        if len(user) > 128 or len(database) > 128 or len(ssl_ca) > 2048:
+            continue
+        clean.append({
+            "name": name,
+            "host": host,
+            "port": port,
+            "user": user,
+            "database": database,
+            "ssl_ca": ssl_ca,
+            "tls_verify": bool(item.get("tls_verify", DEFAULT_MYSQL_TLS_VERIFY)),
+            "tls_verify_setting_version": TLS_PREFERENCE_SCHEMA_VERSION,
+        })
+        seen.add(key)
+        if len(clean) >= MAX_CONNECTION_PROFILES:
+            break
+    return clean
+
+
 def load_config():
     """Read current settings and migrate the older home-directory file once."""
     for candidate in (CONFIG_PATH, LEGACY_CONFIG_PATH):
@@ -349,6 +399,13 @@ def load_config():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 continue
+            # Profiles and bookmarks are bounded, normalized, and never contain
+            # connection passwords. Bookmarks are user-saved plain SQL text.
+            if "connection_profiles" in data:
+                data["connection_profiles"] = sanitize_connection_profiles(data["connection_profiles"])
+            if "sql_bookmarks" in data:
+                data["sql_bookmarks"] = sanitize_sql_bookmarks(data["sql_bookmarks"])
+
             # Defensive migration: connection passwords must never be persisted.
             last = data.get("last_connection")
             tls_preference_migrated = False
@@ -396,6 +453,10 @@ def save_config(cfg):
         last = dict(last)
         last.pop("password", None)
         safe_cfg["last_connection"] = last
+    if "connection_profiles" in safe_cfg:
+        safe_cfg["connection_profiles"] = sanitize_connection_profiles(safe_cfg["connection_profiles"])
+    if "sql_bookmarks" in safe_cfg:
+        safe_cfg["sql_bookmarks"] = sanitize_sql_bookmarks(safe_cfg["sql_bookmarks"])
     history = safe_cfg.get("history")
     if not SAVE_HISTORY:
         safe_cfg.pop("history", None)
@@ -680,6 +741,40 @@ class ConnectDialog(tk.Toplevel):
         ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 4))
         row += 1
 
+        self.connection_profiles = sanitize_connection_profiles(
+            load_config().get("connection_profiles", [])
+        )
+        self.profile_choice_var = tk.StringVar()
+        self.profile_name_var = tk.StringVar()
+        profile_frame = tk.LabelFrame(
+            self, text="Saved connection profiles", bg="white", padx=8, pady=6
+        )
+        profile_frame.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 7))
+        self.profile_combo = ttk.Combobox(
+            profile_frame, textvariable=self.profile_choice_var, state="readonly",
+            width=21, values=tuple(item["name"] for item in self.connection_profiles),
+        )
+        self.profile_combo.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ttk.Button(
+            profile_frame, text="Load", command=self._load_connection_profile
+        ).grid(row=0, column=1, padx=3)
+        ttk.Entry(
+            profile_frame, textvariable=self.profile_name_var, width=17
+        ).grid(row=0, column=2, padx=(8, 4))
+        ttk.Button(
+            profile_frame, text="Save profile", command=self._save_connection_profile
+        ).grid(row=0, column=3, padx=3)
+        ttk.Button(
+            profile_frame, text="Delete", command=self._delete_connection_profile
+        ).grid(row=0, column=4, padx=3)
+        tk.Label(
+            profile_frame,
+            text="Stores host, port, username, database and TLS only. MySQL passwords are never saved.",
+            bg="white", fg="#64748B", anchor="w", justify=tk.LEFT, wraplength=470,
+        ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(5, 0))
+        profile_frame.columnconfigure(0, weight=1)
+        row += 1
+
         for offset, (label, key, secret) in enumerate(self.FIELDS):
             grid_row = row + offset
             tk.Label(self, text=label, bg="white", anchor="e").grid(
@@ -775,6 +870,111 @@ class ConnectDialog(tk.Toplevel):
         self.wait_visibility()
         self.grab_set()
         parent.wait_window(self)
+
+    def _refresh_connection_profiles(self, selected=None):
+        self.connection_profiles = sanitize_connection_profiles(self.connection_profiles)
+        names = tuple(item["name"] for item in self.connection_profiles)
+        self.profile_combo.configure(values=names)
+        if selected and selected in names:
+            self.profile_choice_var.set(selected)
+        elif self.profile_choice_var.get() not in names:
+            self.profile_choice_var.set("")
+
+    def _save_connection_profile(self):
+        name = self.profile_name_var.get().strip()
+        if not name or len(name) > MAX_CONNECTION_PROFILE_NAME:
+            messagebox.showwarning(
+                "Connection profile",
+                "Enter a profile name containing 1 to 48 characters.",
+                parent=self,
+            )
+            return
+        try:
+            port = int(self.vars["port"].get().strip())
+        except (TypeError, ValueError):
+            messagebox.showwarning("Connection profile", "Port must be a number from 1 to 65535.", parent=self)
+            return
+        if not 1 <= port <= 65535:
+            messagebox.showwarning("Connection profile", "Port must be a number from 1 to 65535.", parent=self)
+            return
+        existing = next(
+            (item for item in self.connection_profiles if item["name"].casefold() == name.casefold()),
+            None,
+        )
+        if existing and not messagebox.askyesno(
+            "Replace connection profile?",
+            f"Replace the saved profile '{existing['name']}'? Its stored settings do not include a password.",
+            parent=self,
+        ):
+            return
+        profile = {
+            "name": name,
+            "host": self.vars["host"].get().strip(),
+            "port": port,
+            "user": self.vars["user"].get().strip(),
+            "database": self.vars["database"].get().strip(),
+            "ssl_ca": self.vars["ssl_ca"].get().strip(),
+            "tls_verify": bool(self.tls_verify.get()),
+        }
+        if not profile["host"]:
+            messagebox.showwarning("Connection profile", "Host cannot be empty.", parent=self)
+            return
+        profiles = [item for item in self.connection_profiles if item["name"].casefold() != name.casefold()]
+        if existing is None and len(profiles) >= MAX_CONNECTION_PROFILES:
+            messagebox.showwarning(
+                "Connection profile",
+                f"Only {MAX_CONNECTION_PROFILES} connection profiles can be saved.",
+                parent=self,
+            )
+            return
+        profiles.append(profile)
+        cfg = load_config()
+        cfg["connection_profiles"] = sanitize_connection_profiles(profiles)
+        save_config(cfg)
+        self.connection_profiles = cfg["connection_profiles"]
+        self._refresh_connection_profiles(name)
+        self.profile_name_var.set(name)
+        messagebox.showinfo(
+            "Connection profile saved",
+            "The profile is saved locally without a MySQL password. Enter the password when connecting.",
+            parent=self,
+        )
+
+    def _load_connection_profile(self):
+        name = self.profile_choice_var.get()
+        profile = next(
+            (item for item in self.connection_profiles if item["name"] == name),
+            None,
+        )
+        if profile is None:
+            return
+        for key in ("host", "port", "user", "database", "ssl_ca"):
+            self.vars[key].set(str(profile.get(key, "")))
+        self.vars["password"].set("")
+        self.tls_verify.set(bool(profile.get("tls_verify", DEFAULT_MYSQL_TLS_VERIFY)))
+        should_open = bool(self.tls_verify.get() or self.vars["ssl_ca"].get().strip())
+        if should_open != self.advanced_open:
+            self._toggle_advanced_tls()
+        self.profile_name_var.set(name)
+
+    def _delete_connection_profile(self):
+        name = self.profile_choice_var.get()
+        if not name:
+            return
+        if not messagebox.askyesno(
+            "Delete connection profile?",
+            f"Delete '{name}' from local settings? This does not affect MySQL accounts or databases.",
+            parent=self,
+        ):
+            return
+        profiles = [item for item in self.connection_profiles if item["name"] != name]
+        cfg = load_config()
+        cfg["connection_profiles"] = sanitize_connection_profiles(profiles)
+        save_config(cfg)
+        self.connection_profiles = cfg["connection_profiles"]
+        self.profile_choice_var.set("")
+        self.profile_name_var.set("")
+        self._refresh_connection_profiles()
 
     def _reset_master_password(self):
         """Offer an explicit local-account recovery without touching MySQL."""
@@ -1525,6 +1725,8 @@ class MySQLIDLE:
         bar.add_cascade(label="Options", menu=opt_m)
 
         tools_m = tk.Menu(bar, tearoff=0)
+        tools_m.add_command(label="SQL Workspace...", accelerator="Ctrl+Shift+N", command=self.show_sql_workspace)
+        tools_m.add_separator()
         tools_m.add_command(label="Android / Mobile Companion...", command=self.show_mobile_companion)
         tools_m.add_command(label="Stop Mobile Companion", command=self.stop_mobile_companion, state=tk.DISABLED)
         tools_m.add_separator()
@@ -1607,6 +1809,7 @@ class MySQLIDLE:
 
         quick_action(rows[0], "Connect", self.connect_dialog, primary=True).pack(side=tk.LEFT, padx=(0, 7))
         quick_action(rows[0], "Run SQL Script", self.run_script).pack(side=tk.LEFT, padx=3)
+        quick_action(rows[0], "SQL Workspace", self.show_sql_workspace).pack(side=tk.LEFT, padx=3)
         quick_action(rows[0], "Format SQL", self.format_sql_input).pack(side=tk.LEFT, padx=3)
         quick_action(rows[0], "Explain SELECT", self.explain_current_query).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Schema Explorer", self.show_schema_explorer).pack(side=tk.LEFT, padx=(0, 3))
@@ -1685,6 +1888,7 @@ class MySQLIDLE:
             "<Control-q>": self.on_close,
             "<Control-l>": self.clear_shell,
             "<Control-Shift-f>": self.format_sql_input,
+            "<Control-Shift-n>": self.show_sql_workspace,
             "<Control-Shift-e>": self.explain_current_query,
             "<Control-Break>": self.cancel_query,
             "<F5>": self.run_script,
@@ -2136,6 +2340,53 @@ class MySQLIDLE:
                 self.root.after(40, self._poll_worker_events)
 
     # ------------------------------------------------------------ connection --
+
+    def show_sql_workspace(self):
+        """Open the dedicated multi-tab SQL editor without replacing the IDLE shell."""
+        if self._closing:
+            return
+        existing = getattr(self, "_sql_workspace", None)
+        if existing is not None:
+            try:
+                if existing.window.winfo_exists():
+                    existing.window.deiconify()
+                    existing.window.lift()
+                    existing.window.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        self._sql_workspace = SQLWorkspaceWindow(
+            self.root, self.cfg, save_config, self.run_workspace_sql
+        )
+
+    def run_workspace_sql(self, source, tab_title="SQL Workspace"):
+        """Submit editor SQL through the same statement parser and policy gate as the shell."""
+        if not self.connected:
+            messagebox.showinfo(
+                "Not connected",
+                "Connect to MySQL or MariaDB before running SQL from the workspace.",
+                parent=self.root,
+            )
+            return
+        statements, rest = split_sql(str(source or ""))
+        if rest.strip():
+            statements.append(rest.strip())
+        statements = [statement for statement in statements if not is_blank_sql(statement)]
+        if not statements:
+            return
+        approved = self._preflight_statements(
+            statements, source=f"SQL workspace tab '{str(tab_title)[:80]}'"
+        )
+        if approved is None:
+            return
+        self._queue_job("query", {
+            "statements": statements,
+            "stop_on_error": True,
+            "echo": True,
+            "script_name": f"SQL Workspace — {str(tab_title)[:80]}",
+            "approved_statements": approved,
+        })
+        self.hint_var.set(f"Submitted {len(statements)} statement(s) from {str(tab_title)[:48]}")
 
     def _handle_startup_connection_failure(self):
         """Keep startup on the compact connect dialog when a database connection fails."""
