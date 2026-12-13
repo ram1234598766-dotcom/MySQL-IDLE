@@ -101,12 +101,26 @@ def write_database_backup(connection, database: str, destination, *,
             write("-- Includes base-table definitions, table data and views.\n")
             write("-- Does not include triggers, stored routines, scheduled events or users/grants.\n")
             write("-- No DROP statements are generated. Restore into an empty database.\n\n")
+            write("SET @MYSQL_IDLE_OLD_SQL_MODE=@@SESSION.SQL_MODE;\\n")
+            write(
+                "SET SESSION SQL_MODE=TRIM(BOTH ',' FROM "
+                "REPLACE(CONCAT(',', @@SESSION.SQL_MODE, ','), "
+                "',NO_BACKSLASH_ESCAPES,', ','));\\n"
+            )
             write("SET NAMES utf8mb4;\n")
             write("SET FOREIGN_KEY_CHECKS=0;\n")
             write(f"CREATE DATABASE IF NOT EXISTS {database_sql};\n")
             write(f"USE {database_sql};\n\n")
 
             with connection.cursor() as metadata:
+                metadata.execute(
+                    "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
+                    (database,),
+                )
+                if not metadata.fetchone():
+                    raise DatabaseBackupError(
+                        f"Database {database!r} does not exist or is not visible to this MySQL account."
+                    )
                 metadata.execute(
                     "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
                     "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME LIMIT %s",
@@ -234,6 +248,7 @@ def write_database_backup(connection, database: str, destination, *,
                         "rows_exported": row_count,
                     })
 
+            write("SET SESSION SQL_MODE=@MYSQL_IDLE_OLD_SQL_MODE;\\n")
             write("SET FOREIGN_KEY_CHECKS=1;\n")
             handle.flush()
             os.fsync(handle.fileno())
