@@ -3111,13 +3111,18 @@ class MySQLIDLE:
         quick_action(
             beginner_actions, "1  Connect to MySQL", self.connect_dialog, primary=True
         ).pack(side=tk.LEFT, padx=(0, 6))
+        self.beginner_use_db_button = quick_action(
+            beginner_actions, "2  Choose database", self.menu_use_database
+        )
+        self.beginner_use_db_button.configure(state=tk.DISABLED)
+        self.beginner_use_db_button.pack(side=tk.LEFT, padx=(0, 6))
         self.beginner_explore_button = quick_action(
-            beginner_actions, "2  Explore tables", self.show_schema_explorer
+            beginner_actions, "3  Explore tables", self.show_schema_explorer
         )
         self.beginner_explore_button.configure(state=tk.DISABLED)
         self.beginner_explore_button.pack(side=tk.LEFT, padx=(0, 6))
         quick_action(
-            beginner_actions, "3  Try a safe query", self.insert_beginner_query
+            beginner_actions, "4  Try a safe query", self.insert_beginner_query
         ).pack(side=tk.LEFT, padx=(0, 6))
         quick_action(
             beginner_actions, "SQL basics", self.show_beginner_guide
@@ -4070,6 +4075,12 @@ class MySQLIDLE:
         self._queue_job("disconnect")
 
     def update_status(self):
+        use_db_button = getattr(self, "beginner_use_db_button", None)
+        if use_db_button is not None:
+            try:
+                use_db_button.configure(state=tk.NORMAL if self.connected else tk.DISABLED)
+            except tk.TclError:
+                pass
         explore_button = getattr(self, "beginner_explore_button", None)
         if explore_button is not None:
             try:
@@ -5069,10 +5080,11 @@ class MySQLIDLE:
 
         steps = (
             ("1. Connect", "Choose File → Connect or use the Connect button. Select a database if you want it as the default."),
-            ("2. Explore", "Open Database → Schema Explorer to inspect tables, columns, indexes and a small row preview."),
-            ("3. Write a query", "Enter a SELECT statement in the console below the toolbar. End it with a semicolon and press Enter."),
-            ("4. Use the SQL Workspace", "Open Tools → SQL Workspace for saved .sql files, multiple tabs, completion, formatting and validation."),
-            ("5. Review before changing data", "INSERT, UPDATE, DELETE, schema changes and administrative statements may need confirmation or may be blocked by Feature Governance."),
+            ("2. Choose a database", "Use the Choose database button or Database → Use Database. Select the database you want to work with."),
+            ("3. Explore tables", "Use Explore tables or Database → Schema Explorer to inspect tables, columns, indexes and a small row preview."),
+            ("4. Write a query", "Enter a SELECT statement in the console below the toolbar. End it with a semicolon and press Enter."),
+            ("5. Use the SQL Workspace", "Open Tools → SQL Workspace for saved .sql files, multiple tabs, completion, formatting and validation."),
+            ("6. Review before changing data", "INSERT, UPDATE, DELETE, schema changes and administrative statements may need confirmation or may be blocked by Feature Governance."),
         )
         for heading, description in steps:
             card = tk.Frame(
@@ -5088,6 +5100,32 @@ class MySQLIDLE:
                 card, text=description, bg="#F8FAFC", fg="#475569",
                 font=("Segoe UI", 9), anchor="w", justify=tk.LEFT, wraplength=650,
             ).pack(fill=tk.X, pady=(3, 0))
+
+        tk.Label(
+            win, text="A simple SELECT pattern",
+            bg="white", fg="#172536", font=("Segoe UI", 10, "bold"), anchor="w",
+        ).pack(fill=tk.X, pady=(12, 5))
+        example = tk.Text(
+            win, height=5, wrap=tk.NONE, font=("Consolas", 10),
+            bg="#F8FAFC", fg="#173B37", relief=tk.SOLID, borderwidth=1,
+            padx=10, pady=8,
+        )
+        example.pack(fill=tk.X)
+        example.insert(
+            "1.0",
+            "SELECT column_name\\n"
+            "FROM your_table\\n"
+            "WHERE column_name = 'value'\\n"
+            "ORDER BY column_name\\n"
+            "LIMIT 20;",
+        )
+        example.configure(state=tk.DISABLED)
+        tk.Label(
+            win,
+            text="Replace your_table and column_name with names from Schema Explorer. "
+                 "LIMIT keeps the example result small; the query is shown for learning and is not run automatically.",
+            bg="white", fg="#64748B", wraplength=680, justify=tk.LEFT,
+        ).pack(fill=tk.X, pady=(5, 0))
 
         actions = tk.Frame(win, bg="white")
         actions.pack(fill=tk.X, pady=(12, 0))
