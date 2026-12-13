@@ -3099,7 +3099,7 @@ class MySQLIDLE:
 
     def _queue_job(self, kind, payload=None):
         if self._closing:
-            return
+            return False
         self.busy_count += 1
         self.hint_var.set("Working in background..." if self.busy_count == 1 else f"{self.busy_count} tasks queued")
         self.worker.submit(kind, payload)
