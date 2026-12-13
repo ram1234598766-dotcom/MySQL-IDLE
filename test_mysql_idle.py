@@ -25,6 +25,7 @@ if importlib.util.find_spec("pymysql") is None:
     sys.modules["pymysql"] = pymysql_stub
 
 import mysql_idle
+from result_comparison import compare_result_spools
 
 
 class FakeCursor:
@@ -444,6 +445,111 @@ class XLSXResultExportTests(unittest.TestCase):
                 mysql_idle.export_csv_result_to_xlsx(source, destination, ["value"])
             self.assertEqual(destination.read_text(encoding="utf-8"), "previous-result")
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["result.xlsx", "spool.csv"])
+
+
+
+class ResultComparisonTests(unittest.TestCase):
+    def _make_result(self, root, name, columns, rows):
+        path = root / name
+        with path.open("w", newline="", encoding="utf-8-sig") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(columns)
+            writer.writerows(rows)
+        return {"columns": columns, "row_count": len(rows), "path": str(path)}
+
+    def test_keyed_comparison_identifies_changed_added_removed_and_column_order(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_result_compare_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id", "name", "score"],
+                [["1", "Ada", "10"], ["2", "Lin", "20"], ["3", "Sam", "30"]],
+            )
+            current = self._make_result(
+                root, "current.csv", ["score", "name", "id"],
+                [["11", "Ada", "1"], ["20", "Lin", "2"], ["40", "Dee", "4"]],
+            )
+            report = compare_result_spools(reference, current, ["id"])
+            self.assertEqual(report["reference_rows"], 3)
+            self.assertEqual(report["current_rows"], 3)
+            self.assertEqual(report["changed"], 1)
+            self.assertEqual(report["added"], 1)
+            self.assertEqual(report["removed"], 1)
+            self.assertEqual(report["ambiguous_keys"], 0)
+            changes = {item["change"]: item for item in report["details"]}
+            self.assertIn('"id": "1"', changes["Changed"]["key"])
+            self.assertIn('"score":"10"', changes["Changed"]["before"])
+            self.assertIn('"score":"11"', changes["Changed"]["after"])
+
+    def test_exact_row_comparison_is_order_independent_and_preserves_duplicates(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_multiset_compare_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id", "label"],
+                [["1", "A"], ["2", "B"], ["2", "B"]],
+            )
+            current = self._make_result(
+                root, "current.csv", ["label", "id"],
+                [["B", "2"], ["C", "3"], ["B", "2"]],
+            )
+            report = compare_result_spools(reference, current)
+            self.assertEqual(report["added"], 1)
+            self.assertEqual(report["removed"], 1)
+            self.assertEqual(report["changed"], 0)
+            self.assertEqual(report["ambiguous_keys"], 0)
+
+    def test_non_unique_keys_fall_back_to_exact_row_deltas(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_ambiguous_key_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id", "value"],
+                [["1", "A"], ["1", "B"]],
+            )
+            current = self._make_result(
+                root, "current.csv", ["id", "value"],
+                [["1", "A"], ["1", "C"]],
+            )
+            report = compare_result_spools(reference, current, ["id"])
+            self.assertEqual(report["changed"], 0)
+            self.assertEqual(report["added"], 1)
+            self.assertEqual(report["removed"], 1)
+            self.assertEqual(report["ambiguous_keys"], 1)
+
+    def test_schema_addition_is_reported_as_changed_for_a_unique_key(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_schema_compare_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id", "name"], [["1", "Ada"]]
+            )
+            current = self._make_result(
+                root, "current.csv", ["id", "name", "status"], [["1", "Ada", "active"]]
+            )
+            report = compare_result_spools(reference, current, ["id"])
+            self.assertEqual(report["added_columns"], ["status"])
+            self.assertEqual(report["removed_columns"], [])
+            self.assertEqual(report["changed"], 1)
+
+    def test_duplicate_column_labels_are_rejected_to_avoid_ambiguous_alignment(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_duplicate_columns_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(root, "reference.csv", ["id", "id"], [["1", "2"]])
+            current = self._make_result(root, "current.csv", ["id", "id"], [["1", "3"]])
+            with self.assertRaisesRegex(ValueError, "duplicate column labels"):
+                compare_result_spools(reference, current)
+
+    def test_detail_limit_does_not_change_aggregate_counts(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_detail_limit_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id"], [["1"], ["2"], ["3"]]
+            )
+            current = self._make_result(
+                root, "current.csv", ["id"], [["4"], ["5"], ["6"]]
+            )
+            report = compare_result_spools(reference, current, max_details=2)
+            self.assertEqual(report["added"], 3)
+            self.assertEqual(report["removed"], 3)
+            self.assertEqual(len(report["details"]), 2)
+            self.assertEqual(report["details_truncated"], 4)
 
 
 
