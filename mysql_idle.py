@@ -3093,6 +3093,13 @@ class MySQLIDLE:
     def on_close(self):
         if self._closing:
             return
+        workspace = getattr(self, "_sql_workspace", None)
+        if workspace is not None:
+            try:
+                if workspace.window.winfo_exists() and not workspace.close_window():
+                    return
+            except tk.TclError:
+                pass
         self._closing = True
         if SAVE_HISTORY:
             self.cfg["history"] = self.history[-MAX_HISTORY:]
