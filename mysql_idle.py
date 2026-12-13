@@ -2263,7 +2263,7 @@ class DatabaseWorker(threading.Thread):
         with self.conn.cursor() as cur:
             for table in source_only:
                 cur.execute(
-                    f"SHOW CREATE TABLE {source['database_sql']}.{quote_schema_identifier(table)}"
+                    f"SHOW CREATE TABLE {source['database_sql']}.{quote_schema_identifier(table)}"  # nosec B608 - schema and table identifiers are validated and backtick-quoted.
                 )
                 row = cur.fetchone()
                 if row and len(row) > 1 and isinstance(row[1], str):
@@ -2554,7 +2554,7 @@ class DatabaseWorker(threading.Thread):
                         control_options["ssl_ca"] = credentials["ssl_ca"]
                 control = pymysql.connect(**control_options)
                 with control.cursor() as cur:
-                    cur.execute(f"KILL QUERY {int(thread_id)}")
+                    cur.execute(f"KILL QUERY {int(thread_id)}")  # nosec B608 - thread_id is converted to an integer before SQL construction.
                 message = (
                     "Cancellation accepted. MySQL KILL QUERY was sent; any remaining "
                     "statements in this workspace batch will be skipped."

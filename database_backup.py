@@ -154,7 +154,7 @@ def write_database_backup(connection, database: str, destination, *,
             for index, (table, _kind) in enumerate(base_tables, start=1):
                 table_sql = quote_identifier(table)
                 with connection.cursor() as metadata:
-                    metadata.execute(f"SHOW CREATE TABLE {database_sql}.{table_sql}")
+                    metadata.execute(f"SHOW CREATE TABLE {database_sql}.{table_sql}")  # nosec B608 - both identifiers come from quote_identifier.
                     definition = metadata.fetchone()
                 if not definition or len(definition) < 2 or not isinstance(definition[1], str):
                     raise DatabaseBackupError(f"MySQL did not return CREATE TABLE for {table!r}.")
@@ -193,7 +193,7 @@ def write_database_backup(connection, database: str, destination, *,
                 column_sql = ", ".join(quote_identifier(column) for column in columns)
                 with connection.cursor(data_cursor_class) as cursor:
                     cursor.execute(
-                        f"SELECT {column_sql} FROM {database_sql}.{table_sql}"
+                        f"SELECT {column_sql} FROM {database_sql}.{table_sql}"  # nosec B608 - columns and table identifiers are individually backtick-quoted.
                     )
                     if not cursor.description:
                         raise DatabaseBackupError(
@@ -246,7 +246,7 @@ def write_database_backup(connection, database: str, destination, *,
             for index, (view, _kind) in enumerate(views, start=1):
                 view_sql = quote_identifier(view)
                 with connection.cursor() as metadata:
-                    metadata.execute(f"SHOW CREATE VIEW {database_sql}.{view_sql}")
+                    metadata.execute(f"SHOW CREATE VIEW {database_sql}.{view_sql}")  # nosec B608 - both identifiers come from quote_identifier.
                     definition = metadata.fetchone()
                 if not definition or len(definition) < 2 or not isinstance(definition[1], str):
                     raise DatabaseBackupError(f"MySQL did not return CREATE VIEW for {view!r}.")
