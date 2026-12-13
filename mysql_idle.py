@@ -2925,7 +2925,7 @@ class MySQLIDLE:
         for col, title, width in (
             ("kind", "Difference", 190),
             ("table", "Table", 160),
-            ("column", "Column", 150),
+            ("column", "Column / Object", 180),
             ("details", "Details", 560),
         ):
             tree.heading(col, text=title)
