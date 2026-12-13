@@ -378,6 +378,81 @@ def read_csv_result_row(source_path, row_index):
         csv.field_size_limit(previous_field_limit)
 
 
+def export_csv_result_rows(source_path, destination_path, columns, row_indices):
+    """Atomically export selected spool rows with their complete original values.
+
+    Row indices are zero-based data-row positions. Duplicate indices are ignored,
+    and output is written in original query order regardless of grid sorting.
+    """
+    source = os.path.normcase(os.path.realpath(os.fspath(source_path)))
+    destination = Path(destination_path)
+    target = os.path.normcase(os.path.realpath(os.fspath(destination)))
+    if source == target:
+        raise ValueError("The CSV destination must be different from the temporary result file.")
+
+    requested = list(row_indices)
+    if any(
+        isinstance(index, bool) or not isinstance(index, int) or index < 0
+        for index in requested
+    ):
+        raise ValueError("Every selected row index must be a non-negative integer.")
+    selected = sorted(set(requested))
+    headers = [str(column) for column in columns]
+    temp_path = None
+    previous_field_limit = csv.field_size_limit()
+    try:
+        try:
+            csv.field_size_limit(2**31 - 1)
+        except OverflowError:
+            csv.field_size_limit(2**30)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="",
+            prefix=f".{destination.name}.", suffix=".tmp",
+            dir=str(destination.parent), delete=False,
+        ) as output:
+            temp_path = output.name
+            writer = csv.writer(output)
+            writer.writerow(headers)
+            with open(source, "r", newline="", encoding="utf-8-sig") as input_file:
+                reader = csv.reader(input_file)
+                spool_headers = next(reader, None)
+                if spool_headers != headers:
+                    raise ValueError("The result spool columns do not match the requested export columns.")
+                target_position = 0
+                for row_index, row in enumerate(reader):
+                    if target_position >= len(selected):
+                        break
+                    target_index = selected[target_position]
+                    if row_index == target_index:
+                        if len(row) != len(headers):
+                            raise ValueError(
+                                f"Result row {row_index + 1} has {len(row)} values; "
+                                f"{len(headers)} columns were expected."
+                            )
+                        writer.writerow(row)
+                        target_position += 1
+                    elif row_index > target_index:
+                        raise IndexError(
+                            f"Result row {target_index + 1} is not present in the spool."
+                        )
+                if target_position < len(selected):
+                    raise IndexError(
+                        f"Result row {selected[target_position] + 1} is not present in the spool."
+                    )
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temp_path, destination)
+        temp_path = None
+        return len(selected)
+    finally:
+        csv.field_size_limit(previous_field_limit)
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
 def quote_ident(name):
     """`db`.`table` style quoting; accepts 'table' or 'db.table'."""
     parts = [p.strip().strip("`") for p in name.split(".")]
@@ -4439,6 +4514,55 @@ class MySQLIDLE:
                 "There are no filtered preview rows to copy.",
             )
 
+        def export_grid_rows(item_ids, empty_message):
+            """Export complete spool values for selected preview rows in query order."""
+            if not state["loaded"]:
+                status_var.set("Wait for the preview to finish rendering before exporting.")
+                return
+            selected_ids = list(item_ids)
+            if not selected_ids:
+                status_var.set(empty_message)
+                return
+            try:
+                row_indices = []
+                for item_id in selected_ids:
+                    if not item_id.startswith("row-"):
+                        raise ValueError("The selected grid row has an invalid identifier.")
+                    row_indices.append(int(item_id[4:]))
+            except ValueError as exc:
+                status_var.set(f"Cannot export selected rows: {exc}")
+                return
+            path = filedialog.asksaveasfilename(
+                title="Export Selected Result Rows",
+                parent=win,
+                defaultextension=".csv",
+                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+            )
+            if not path:
+                return
+            try:
+                exported = export_csv_result_rows(
+                    result["path"], path, columns, row_indices
+                )
+            except (OSError, csv.Error, ValueError, TypeError, IndexError) as exc:
+                messagebox.showerror("Cannot export selected rows", str(exc), parent=win)
+                return
+            status_var.set(
+                f"Exported {exported:,} selected preview row(s) with full values "
+                f"in original query order to {path}."
+            )
+
+        def export_selected_rows():
+            export_grid_rows(
+                tree.selection(), "Select one or more rows to export."
+            )
+
+        def export_all_filtered_preview_rows():
+            export_grid_rows(
+                tree.get_children(""),
+                "There are no filtered preview rows to export.",
+            )
+
         def select_all_rows():
             if not state["loaded"]:
                 status_var.set("Wait for the preview to finish rendering before selecting rows.")
@@ -4575,12 +4699,19 @@ class MySQLIDLE:
         grid_menu.add_command(label="Copy Selected Rows (Ctrl+C)", command=copy_selected_rows)
         grid_menu.add_command(label="Copy All Filtered Preview Rows", command=copy_all_preview_rows)
         grid_menu.add_separator()
+        grid_menu.add_command(label="Export Selected Rows as CSV...", command=export_selected_rows)
+        grid_menu.add_command(
+            label="Export All Filtered Preview Rows as CSV...",
+            command=export_all_filtered_preview_rows,
+        )
+        grid_menu.add_separator()
         grid_menu.add_command(label="Select All (Ctrl+A)", command=select_all_rows)
         tree.bind("<Control-c>", lambda _event: (copy_selected_rows(), "break")[1])
         tree.bind("<Control-a>", lambda _event: (select_all_rows(), "break")[1])
         tree.bind("<Button-3>", show_grid_context_menu)
 
-        ttk.Button(toolbar, text="Copy Selected", command=copy_selected_rows).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(toolbar, text="Copy Selected", command=copy_selected_rows).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(toolbar, text="Export Selected", command=export_selected_rows).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(toolbar, text="Apply", command=apply_filter).pack(side=tk.LEFT, padx=(0, 5))
         ttk.Button(toolbar, text="Clear", command=lambda: (filter_var.set(""), apply_filter())).pack(side=tk.LEFT)
         filter_entry.bind("<Return>", apply_filter)

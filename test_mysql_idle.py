@@ -73,6 +73,64 @@ class GridClipboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "match the selected column count"):
             mysql_idle.format_grid_clipboard_tsv(["id", "name"], [["1"]])
 
+    def test_selected_row_csv_export_uses_full_values_and_original_result_order(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            destination = root / "selected.csv"
+            full_value = "start\\t" + ("long-payload-" * 20) + "\\n東京, \"quoted\""
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "payload"])
+                writer.writerow(["1", "first"])
+                writer.writerow(["2", full_value])
+                writer.writerow(["3", "third"])
+            exported = mysql_idle.export_csv_result_rows(
+                source, destination, ["id", "payload"], [2, 1, 1]
+            )
+            self.assertEqual(exported, 2)
+            with destination.open("r", newline="", encoding="utf-8-sig") as handle:
+                rows = list(csv.reader(handle))
+            self.assertEqual(rows, [
+                ["id", "payload"], ["2", full_value], ["3", "third"]
+            ])
+            self.assertGreater(len(rows[1][1]), mysql_idle.MAX_CELL_WIDTH)
+
+    def test_selected_row_csv_export_rejects_source_overwrite_and_missing_rows(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_guard_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            source.write_text("id\\n1\\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must be different"):
+                mysql_idle.export_csv_result_rows(source, source, ["id"], [0])
+            destination = root / "selected.csv"
+            destination.write_text("previous-content", encoding="utf-8")
+            with self.assertRaises(IndexError):
+                mysql_idle.export_csv_result_rows(
+                    source, destination, ["id"], [4]
+                )
+            self.assertEqual(destination.read_text(encoding="utf-8"), "previous-content")
+            self.assertEqual(
+                sorted(path.name for path in root.iterdir()),
+                ["selected.csv", "source.csv"],
+            )
+
+    def test_selected_row_csv_export_preserves_destination_on_replace_failure(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_replace_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            source.write_text("id\\n1\\n", encoding="utf-8")
+            destination = root / "selected.csv"
+            destination.write_text("keep-existing", encoding="utf-8")
+            with patch.object(mysql_idle.os, "replace", side_effect=OSError("simulated replace failure")):
+                with self.assertRaisesRegex(OSError, "simulated replace failure"):
+                    mysql_idle.export_csv_result_rows(source, destination, ["id"], [0])
+            self.assertEqual(destination.read_text(encoding="utf-8"), "keep-existing")
+            self.assertEqual(
+                sorted(path.name for path in root.iterdir()),
+                ["selected.csv", "source.csv"],
+            )
+
 
 class FakeCursor:
     def __init__(self, rows):
