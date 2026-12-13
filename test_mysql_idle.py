@@ -182,6 +182,58 @@ class SplitSQLTests(unittest.TestCase):
             self.assertEqual(saved["history"], ["SELECT 1;", "SELECT 'private literal';"])
 
 
+class ConnectionProfileTests(unittest.TestCase):
+    def test_profile_sanitizer_strips_passwords_and_rejects_invalid_ports(self):
+        profiles = mysql_idle.sanitize_connection_profiles([
+            {
+                "name": "Main DB", "host": "localhost", "port": "3306",
+                "user": "root", "database": "app", "password": "never-save-this",
+                "tls_verify": True,
+            },
+            {"name": "main db", "host": "other", "port": 3306, "user": "other"},
+            {"name": "Bad port", "host": "localhost", "port": 70000, "user": "root"},
+            {"name": "Empty host", "host": "  ", "port": 3306, "user": "root"},
+            {"name": "Not a mapping"},
+        ])
+        self.assertEqual(len(profiles), 1)
+        self.assertEqual(profiles[0]["name"], "Main DB")
+        self.assertEqual(profiles[0]["port"], 3306)
+        self.assertTrue(profiles[0]["tls_verify"])
+        self.assertNotIn("password", profiles[0])
+
+    def test_settings_save_never_persists_mysql_password_in_profiles(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_profiles_") as tmp:
+            target = Path(tmp) / "settings.json"
+            with patch.object(mysql_idle, "CONFIG_PATH", target), patch.object(mysql_idle, "SAVE_HISTORY", False):
+                mysql_idle.save_config({
+                    "connection_profiles": [{
+                        "name": "Production", "host": "db.example", "port": 3306,
+                        "user": "app_user", "database": "app", "password": "profile-secret",
+                    }],
+                    "last_connection": {"host": "localhost", "user": "root", "password": "last-secret"},
+                })
+            saved_text = target.read_text(encoding="utf-8")
+            self.assertNotIn("profile-secret", saved_text)
+            self.assertNotIn("last-secret", saved_text)
+            self.assertNotIn('"password"', saved_text)
+            saved = json.loads(saved_text)
+            self.assertEqual(saved["connection_profiles"][0]["name"], "Production")
+            self.assertEqual(saved["connection_profiles"][0]["port"], 3306)
+
+    def test_bookmarks_are_bounded_and_saved_only_as_an_explicit_config_field(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_bookmarks_") as tmp:
+            target = Path(tmp) / "settings.json"
+            with patch.object(mysql_idle, "CONFIG_PATH", target), patch.object(mysql_idle, "SAVE_HISTORY", False):
+                mysql_idle.save_config({
+                    "sql_bookmarks": [
+                        {"name": "Daily report", "sql": "SELECT 1;"},
+                        {"name": "daily REPORT", "sql": "SELECT 2;"},
+                    ]
+                })
+            saved = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(saved["sql_bookmarks"], [{"name": "Daily report", "sql": "SELECT 1;"}])
+
+
 class ConnectionSecurityTests(unittest.TestCase):
     def test_mysql_connect_requires_verified_tls_and_forwards_ca_path(self):
         events = __import__("queue").Queue()
