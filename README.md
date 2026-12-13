@@ -44,7 +44,7 @@ This release adds desktop logical database backup export, read-only schema compa
 ### Desktop SQL workspace
 
 - Connect to MySQL or MariaDB with a host, port, username, and database.
-- Save up to 20 named connection profiles with host, port, username, database, and TLS settings. Profiles never store MySQL account passwords; enter the password when connecting.
+- Save up to 20 named connection profiles with host, port, username, database, and TLS settings. Profiles contain no account password; after a successful connection, the app stores the selected MySQL login in a separate encrypted vault protected by the master password.
 - Enter multi-line SQL in a prompt-driven shell with syntax highlighting and completion for SQL keywords, databases, tables, and columns.
 - Open **Tools → SQL Workspace** (or **Ctrl+Shift+N**) for multiple independent SQL editor tabs, syntax-coloured MySQL tokens, a line-number gutter, current-line highlighting, live caret/character metrics, and case-insensitive Find/Replace/Replace All (**Ctrl+F**, **F3**, **Shift+F3**). It also provides tab-aware unsaved-change prompts, explicit SQL file open/save, guarded background execution with per-tab **Queued / Running / Completed / Failed** feedback and statement counts/elapsed time, and **Run Selection** (**Ctrl+Shift+Enter**) to submit only highlighted SQL rather than the entire tab, or **Run Statement** (**Alt+Enter**) to submit only the statement under the caret. While a workspace statement is running, **Cancel Query** sends a request-scoped MySQL **KILL QUERY** through a separate control connection; it cannot cancel a different shell or queued workspace request. It also prevents any remaining statements in that workspace batch from starting. If MySQL cannot interrupt the active statement, that statement may finish normally before the batch stops. Earlier completed statements are not undone, and a manually managed transaction should be reviewed and rolled back when appropriate. The statement locator ignores semicolons inside quoted strings, backtick identifiers, and SQL comments. Tab management now includes **Save All** (**Ctrl+Shift+S**), **Duplicate Tab** (**Ctrl+Shift+D**), and a right-click tab menu for closing the current tab, other tabs, or tabs to the right with unsaved-change protection. Both full-tab and selection execution use the same statement parser and Feature Governance preflight. Tabs stay in memory until you explicitly save a file.
 - Save up to 25 named SQL bookmarks locally and load them into an editor tab without executing them. Bookmark text is plain text in settings.json; the UI warns before saving. Do not store credentials or tokens.
@@ -80,8 +80,8 @@ This release adds desktop logical database backup export, read-only schema compa
 
 ### Security-minded defaults
 
-- MySQL passwords entered in the connection form are not saved in the app's connection preferences.
-- The master password is stored as a salted password verifier, not plaintext.
+- MySQL account credentials are stored separately from connection preferences in an AES-256-GCM encrypted vault. The encryption key is derived from the master password with PBKDF2-HMAC-SHA256; the vault is authenticated and atomically replaced only after a successful database connection.
+- The master password is stored only as a salted PBKDF2-HMAC-SHA256 verifier, not plaintext.
 - The mobile companion is started explicitly and binds to a selected private IPv4 interface.
 - The Android manifest requests only the `INTERNET` permission.
 - The Android app disables cleartext HTTP and restricts connections to the verified desktop endpoint.
@@ -181,16 +181,17 @@ Tkinter normally comes with the standard Windows Python installer. If your Pytho
 
 The desktop app uses a two-stage startup flow.
 
-- **First launch:** create a master password of at least 10 characters and confirm it. The first-run setup then asks for the initial MySQL/MariaDB connection details.
-- **Every later launch:** the dedicated **Unlock MySQL IDLE** window asks only for the existing master password. It contains no database host, username, database, or MySQL account-password fields. After successful verification, the main workspace opens immediately in a disconnected state.
-- **Connect when ready:** use **File → Connect** or **Ctrl+N** to open the separate database connection form. Saved non-secret connection preferences are prefilled, and the MySQL account password is requested when connecting. It is never stored in settings.
-- **Connection failure:** after unlock, a failed manual database connection does not lock or hide the main workspace. The error is reported in the shell and you can reopen **File → Connect** to retry.
-- The master password is used to unlock MySQL IDLE and to authenticate Android pairing. Only a salted PBKDF2-HMAC-SHA256 verifier is stored, not the password itself.
-- The **MySQL account password** remains separate. The master password is never sent to MySQL as a database credential.
+- **First launch:** create and confirm a master password of at least 10 characters, then enter the initial MySQL host, port, username, database and MySQL account password in the same setup window.
+- **After setup:** the MySQL account credentials are saved in a separate AES-256-GCM encrypted vault. The encryption key is derived from the master password using PBKDF2-HMAC-SHA256. The raw master password and raw MySQL password are never written to settings.json.
+- **Every later launch:** the dedicated **Unlock MySQL IDLE** window asks only for the master password. After successful verification, the app decrypts the saved credential vault and reconnects to MySQL automatically. It does not ask for the MySQL account password again.
+- **Existing installations:** the first launch after upgrading from a version that did not have an encrypted credential vault asks for the MySQL account password once after master-password unlock. A successful connection creates the vault; subsequent launches use the master-only flow.
+- **Change database credentials:** use **File → Connect** or **Ctrl+N**. After the new connection succeeds, the encrypted vault is updated. Named connection profiles continue to store only non-secret server settings.
+- **Connection failure:** the app opens the connection form with the saved details so you can correct the MySQL host, username or password. A failed attempt does not replace the existing encrypted vault.
+- The master password is also used to authenticate Android pairing. It is never sent to MySQL as a database credential.
 
-Keep both passwords safe. There is no plaintext master password to recover from the application's settings files.
+Keep both passwords safe. If the master password is lost, the encrypted MySQL credential vault cannot be decrypted with it.
 
-**Forgot the MySQL IDLE master password?** In the existing-master-password dialog, select **Forgot master password? Reset local access** and confirm the warning. The app backs up the current salted verifier in the same per-user application-data folder, then closes. Reopen MySQL IDLE to create and confirm a new master password. This recovery resets only the local application lock: it does not read, change, or reset the MySQL account password, alter database users, or modify databases. The old master password cannot be recovered from the verifier.
+**Forgot the MySQL IDLE master password?** In the existing-master-password dialog, select **Forgot master password? Reset local access** and confirm the warning. The app preserves timestamped backups of the salted verifier and encrypted credential vault, then closes. Reopen MySQL IDLE to create a new master password and configure the MySQL login again. This recovery does not change MySQL accounts or databases. The old master password cannot be recovered from its verifier.
 
 ## Connect to MySQL or MariaDB
 
