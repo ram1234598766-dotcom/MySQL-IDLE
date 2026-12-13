@@ -149,12 +149,12 @@ class SQLWorkspaceWindow:
 
         self.new_tab()
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
-        self.window.bind("<Control-Return>", lambda _event: self.run_current())
-        self.window.bind("<Control-KP_Enter>", lambda _event: self.run_current())
-        self.window.bind("<Control-Shift-f>", lambda _event: self.format_current())
-        self.window.bind("<Control-n>", lambda _event: self.new_tab())
-        self.window.bind("<Control-o>", lambda _event: self.open_file())
-        self.window.bind("<Control-s>", lambda _event: self.save_current())
+        self.window.bind("<Control-Return>", lambda _event: (self.run_current(), "break")[1])
+        self.window.bind("<Control-KP_Enter>", lambda _event: (self.run_current(), "break")[1])
+        self.window.bind("<Control-Shift-f>", lambda _event: (self.format_current(), "break")[1])
+        self.window.bind("<Control-n>", lambda _event: (self.new_tab(), "break")[1])
+        self.window.bind("<Control-o>", lambda _event: (self.open_file(), "break")[1])
+        self.window.bind("<Control-s>", lambda _event: (self.save_current(), "break")[1])
 
     def _current_tab(self):
         selected = self.notebook.select()
@@ -220,8 +220,8 @@ class SQLWorkspaceWindow:
         self.notebook.add(frame, text=tab["title"])
         self.notebook.select(frame)
         editor.bind("<<Modified>>", lambda _event, item=tab: self._on_editor_modified(item))
-        editor.bind("<Control-Return>", lambda _event: self.run_current())
-        editor.bind("<Control-KP_Enter>", lambda _event: self.run_current())
+        editor.bind("<Control-Return>", lambda _event: (self.run_current(), "break")[1])
+        editor.bind("<Control-KP_Enter>", lambda _event: (self.run_current(), "break")[1])
         if content:
             self._set_tab_content(tab, content, path=path, title=title)
         else:
