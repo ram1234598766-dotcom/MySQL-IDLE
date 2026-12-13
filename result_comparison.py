@@ -203,84 +203,84 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
             details_writer.writerow(["Change", "Key", "Reference row", "Current row", "Count"])
 
         with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_") as work:
-        database_path = str(Path(work) / "comparison.sqlite3")
-        connection = sqlite3.connect(database_path)
-        try:
-            connection.execute("PRAGMA journal_mode=OFF")
-            connection.execute("PRAGMA synchronous=OFF")
-            connection.execute("PRAGMA temp_store=FILE")
-            connection.execute("PRAGMA cache_size=-8192")
-            connection.execute(
-                "CREATE TABLE row_groups ("
-                "side TEXT NOT NULL, key_json TEXT NOT NULL, row_json TEXT NOT NULL, "
-                "row_count INTEGER NOT NULL, PRIMARY KEY(side, key_json, row_json)) WITHOUT ROWID"
-            )
-            reference_count = _read_side(
-                connection, "reference", reference, reference_columns, output_columns, selected_keys
-            )
-            current_count = _read_side(
-                connection, "current", current, current_columns, output_columns, selected_keys
-            )
-            connection.commit()
-
-            key_cursor = connection.execute(
-                "SELECT key_json FROM row_groups WHERE side = 'reference' "
-                "UNION SELECT key_json FROM row_groups WHERE side = 'current' ORDER BY key_json"
-            )
-            for (key_json,) in key_cursor:
-                ref_total, ref_variants = connection.execute(
-                    "SELECT COALESCE(SUM(row_count), 0), COUNT(*) FROM row_groups "
-                    "WHERE side = 'reference' AND key_json = ?",
-                    (key_json,),
-                ).fetchone()
-                cur_total, cur_variants = connection.execute(
-                    "SELECT COALESCE(SUM(row_count), 0), COUNT(*) FROM row_groups "
-                    "WHERE side = 'current' AND key_json = ?",
-                    (key_json,),
-                ).fetchone()
-
-                if selected_keys and ref_total == 1 and cur_total == 1 and ref_variants == 1 and cur_variants == 1:
-                    before_json = connection.execute(
-                        "SELECT row_json FROM row_groups WHERE side='reference' AND key_json=?",
-                        (key_json,),
-                    ).fetchone()[0]
-                    after_json = connection.execute(
-                        "SELECT row_json FROM row_groups WHERE side='current' AND key_json=?",
-                        (key_json,),
-                    ).fetchone()[0]
-                    if before_json != after_json:
-                        changed += 1
-                        append_detail("Changed", key_json, before_json, after_json, 1)
-                    continue
-
-                if selected_keys and ref_total and cur_total and (ref_total != 1 or cur_total != 1 or ref_variants != 1 or cur_variants != 1):
-                    ambiguous_keys += 1
-
-                row_cursor = connection.execute(
-                    "SELECT variants.row_json, "
-                    "COALESCE(old_rows.row_count, 0), COALESCE(new_rows.row_count, 0) "
-                    "FROM ("
-                    "SELECT row_json FROM row_groups WHERE side='reference' AND key_json=? "
-                    "UNION SELECT row_json FROM row_groups WHERE side='current' AND key_json=?"
-                    ") AS variants "
-                    "LEFT JOIN row_groups AS old_rows "
-                    "ON old_rows.side='reference' AND old_rows.key_json=? AND old_rows.row_json=variants.row_json "
-                    "LEFT JOIN row_groups AS new_rows "
-                    "ON new_rows.side='current' AND new_rows.key_json=? AND new_rows.row_json=variants.row_json "
-                    "ORDER BY variants.row_json",
-                    (key_json, key_json, key_json, key_json),
+            database_path = str(Path(work) / "comparison.sqlite3")
+            connection = sqlite3.connect(database_path)
+            try:
+                connection.execute("PRAGMA journal_mode=OFF")
+                connection.execute("PRAGMA synchronous=OFF")
+                connection.execute("PRAGMA temp_store=FILE")
+                connection.execute("PRAGMA cache_size=-8192")
+                connection.execute(
+                    "CREATE TABLE row_groups ("
+                    "side TEXT NOT NULL, key_json TEXT NOT NULL, row_json TEXT NOT NULL, "
+                    "row_count INTEGER NOT NULL, PRIMARY KEY(side, key_json, row_json)) WITHOUT ROWID"
                 )
-                for row_json, old_count, new_count in row_cursor:
-                    if old_count > new_count:
-                        delta = old_count - new_count
-                        removed += delta
-                        append_detail("Removed", key_json, row_json, "", delta)
-                    elif new_count > old_count:
-                        delta = new_count - old_count
-                        added += delta
-                        append_detail("Added", key_json, "", row_json, delta)
-            finally:
-                connection.close()
+                reference_count = _read_side(
+                    connection, "reference", reference, reference_columns, output_columns, selected_keys
+                )
+                current_count = _read_side(
+                    connection, "current", current, current_columns, output_columns, selected_keys
+                )
+                connection.commit()
+
+                key_cursor = connection.execute(
+                    "SELECT key_json FROM row_groups WHERE side = 'reference' "
+                    "UNION SELECT key_json FROM row_groups WHERE side = 'current' ORDER BY key_json"
+                )
+                for (key_json,) in key_cursor:
+                    ref_total, ref_variants = connection.execute(
+                        "SELECT COALESCE(SUM(row_count), 0), COUNT(*) FROM row_groups "
+                        "WHERE side = 'reference' AND key_json = ?",
+                        (key_json,),
+                    ).fetchone()
+                    cur_total, cur_variants = connection.execute(
+                        "SELECT COALESCE(SUM(row_count), 0), COUNT(*) FROM row_groups "
+                        "WHERE side = 'current' AND key_json = ?",
+                        (key_json,),
+                    ).fetchone()
+
+                    if selected_keys and ref_total == 1 and cur_total == 1 and ref_variants == 1 and cur_variants == 1:
+                        before_json = connection.execute(
+                            "SELECT row_json FROM row_groups WHERE side='reference' AND key_json=?",
+                            (key_json,),
+                        ).fetchone()[0]
+                        after_json = connection.execute(
+                            "SELECT row_json FROM row_groups WHERE side='current' AND key_json=?",
+                            (key_json,),
+                        ).fetchone()[0]
+                        if before_json != after_json:
+                            changed += 1
+                            append_detail("Changed", key_json, before_json, after_json, 1)
+                        continue
+
+                    if selected_keys and ref_total and cur_total and (ref_total != 1 or cur_total != 1 or ref_variants != 1 or cur_variants != 1):
+                        ambiguous_keys += 1
+
+                    row_cursor = connection.execute(
+                        "SELECT variants.row_json, "
+                        "COALESCE(old_rows.row_count, 0), COALESCE(new_rows.row_count, 0) "
+                        "FROM ("
+                        "SELECT row_json FROM row_groups WHERE side='reference' AND key_json=? "
+                        "UNION SELECT row_json FROM row_groups WHERE side='current' AND key_json=?"
+                        ") AS variants "
+                        "LEFT JOIN row_groups AS old_rows "
+                        "ON old_rows.side='reference' AND old_rows.key_json=? AND old_rows.row_json=variants.row_json "
+                        "LEFT JOIN row_groups AS new_rows "
+                        "ON new_rows.side='current' AND new_rows.key_json=? AND new_rows.row_json=variants.row_json "
+                        "ORDER BY variants.row_json",
+                        (key_json, key_json, key_json, key_json),
+                    )
+                    for row_json, old_count, new_count in row_cursor:
+                        if old_count > new_count:
+                            delta = old_count - new_count
+                            removed += delta
+                            append_detail("Removed", key_json, row_json, "", delta)
+                        elif new_count > old_count:
+                            delta = new_count - old_count
+                            added += delta
+                            append_detail("Added", key_json, "", row_json, delta)
+                finally:
+                    connection.close()
 
         if details_handle is not None:
             details_handle.flush()
