@@ -1406,7 +1406,7 @@ class SQLWorkspaceWindow:
         tab = self._current_tab()
         enabled = tab is not None
         for widget_name in (
-            "save", "save_as", "run", "run_statement", "run_selection", "validate", "completion", "format", "find", "close", "duplicate
+            "save", "save_as", "run", "run_statement", "run_selection", "validate", "completion", "format", "find", "close", "duplicate"
         ):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
@@ -1955,17 +1955,14 @@ class SQLWorkspaceWindow:
         return True
 
     def _dispose_tab(self, tab):
-        """Cancel editor callbacks and remove a tab after its save decision is resolved."""
+        if self._completion_tab is tab:
+            self._close_completion_popup()
         pending = tab.get("highlight_after_id")
         if pending:
             try:
                 self.window.after_cancel(pending)
             except tk.TclError:
                 pass
-        try:
-            self.notebook.forget(tab["frame"])
-        except tk.TclError:
-            pass
         if tab in self.tabs:
             self.tabs.remove(tab)
         try:
@@ -2028,6 +2025,7 @@ class SQLWorkspaceWindow:
         tabs_to_close = list(self.tabs)
         if not self._prepare_tabs_for_close(tabs_to_close, "before closing the SQL workspace?"):
             return False
+        self._close_completion_popup()
         for tab in tabs_to_close:
             self._dispose_tab(tab)
         self.window.destroy()

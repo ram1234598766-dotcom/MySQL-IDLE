@@ -1861,10 +1861,14 @@ class DatabaseWorker(threading.Thread):
 
     def _refresh_state(self):
         if self.conn is None:
+            self.schema_completion = {"database": None, "tables": [], "columns_by_table": {}}
+            self.emit("schema_completion", self.schema_completion)
             self._emit_connection_state()
             return
         try:
             names = set()
+            table_names = []
+            columns_by_table = {}
             with self.conn.cursor(pymysql.cursors.SSCursor) as cur:
                 cur.execute("SELECT DATABASE()")
                 row = cur.fetchone()
@@ -1879,8 +1883,6 @@ class DatabaseWorker(threading.Thread):
                         if len(names) < MAX_COMPLETION_IDENTIFIERS:
                             names.add(item[0])
 
-                table_names = []
-                columns_by_table = {}
                 if self.current_db:
                     cur.execute(
                         "SELECT TABLE_NAME FROM information_schema.TABLES "
@@ -1894,7 +1896,8 @@ class DatabaseWorker(threading.Thread):
                             table_name = item[0]
                             if isinstance(table_name, str) and len(table_names) < MAX_COMPLETION_IDENTIFIERS:
                                 table_names.append(table_name)
-                                names.add(table_name)
+                                if len(names) < MAX_COMPLETION_IDENTIFIERS:
+                                    names.add(table_name)
 
                     cur.execute(
                         "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS "
@@ -1909,23 +1912,29 @@ class DatabaseWorker(threading.Thread):
                             table_name, column_name = item[0], item[1]
                             if not isinstance(table_name, str) or not isinstance(column_name, str):
                                 continue
+                            if table_name not in columns_by_table and len(columns_by_table) >= MAX_COMPLETION_IDENTIFIERS:
+                                continue
                             columns = columns_by_table.setdefault(table_name, [])
                             if len(columns) < MAX_COMPLETION_IDENTIFIERS and identifier_count < MAX_COMPLETION_IDENTIFIERS:
                                 columns.append(column_name)
-                                names.add(column_name)
-                                identifier_count += 1
-                self.identifiers = {name for name in names if isinstance(name, str)}
-                self.schema_completion = {
-                    "database": self.current_db,
-                    "tables": table_names,
-                    "columns_by_table": columns_by_table,
-                }
-            except Exception as exc:
-                self.schema_completion = {"database": self.current_db, "tables": [], "columns_by_table": {}}
-                self.output(f"Could not refresh autocomplete metadata: {fmt_error(exc)}\n", "info")
-            self.emit("schema_completion", self.schema_completion)
+                                if column_name not in names:
+                                    names.add(column_name)
+                                    identifier_count += 1
+
+            self.identifiers = {name for name in names if isinstance(name, str)}
+            self.schema_completion = {
+                "database": self.current_db,
+                "tables": table_names,
+                "columns_by_table": columns_by_table,
+            }
         except Exception as exc:
+            self.schema_completion = {
+                "database": self.current_db,
+                "tables": [],
+                "columns_by_table": {},
+            }
             self.output(f"Could not refresh autocomplete metadata: {fmt_error(exc)}\n", "info")
+        self.emit("schema_completion", self.schema_completion)
         self._emit_connection_state()
 
     def _explain_query(self, payload):
