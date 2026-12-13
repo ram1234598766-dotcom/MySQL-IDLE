@@ -97,5 +97,86 @@ class SQLSyntaxHighlightTests(unittest.TestCase):
             sql_highlight_spans(None)
 
 
+class SQLSmartEditingTests(unittest.TestCase):
+    def test_comment_toggle_preserves_indentation_blank_lines_and_newlines(self):
+        source = "SELECT 1;\r\n    WHERE id = 7;\r\n\r\n"
+        commented = toggle_sql_line_comments(source)
+        self.assertEqual(
+            commented,
+            "-- SELECT 1;\r\n    -- WHERE id = 7;\r\n\r\n",
+        )
+        self.assertEqual(toggle_sql_line_comments(commented), source)
+
+    def test_comment_toggle_mixed_block_only_comments_uncommented_lines(self):
+        source = "-- SELECT 1;\nWHERE id = 7;\n"
+        self.assertEqual(
+            toggle_sql_line_comments(source),
+            "-- SELECT 1;\n-- WHERE id = 7;\n",
+        )
+
+    def test_indent_and_unindent_preserve_blank_lines_and_line_endings(self):
+        source = "SELECT 1;\r\n\r\nWHERE id = 7;"
+        indented = adjust_sql_indentation(source)
+        self.assertEqual(indented, "    SELECT 1;\r\n\r\n    WHERE id = 7;")
+        self.assertEqual(adjust_sql_indentation(indented, unindent=True), source)
+
+    def test_unindent_removes_one_level_without_touching_unindented_lines(self):
+        source = "        SELECT 1;\n  WHERE id=2;\n"
+        self.assertEqual(
+            adjust_sql_indentation(source, unindent=True),
+            "    SELECT 1;\nWHERE id=2;\n",
+        )
+
+    def test_smart_newline_indents_after_openers_and_sql_clauses(self):
+        self.assertEqual(sql_indent_for_newline("SELECT"), "    ")
+        self.assertEqual(sql_indent_for_newline("    WHERE"), "        ")
+        self.assertEqual(sql_indent_for_newline("SELECT ("), "    ")
+        self.assertEqual(sql_indent_for_newline("        )"), "    ")
+        self.assertEqual(sql_indent_for_newline("SELECT * FROM users"), "")
+
+    def test_smart_newline_does_not_indent_for_delimiters_inside_literals_or_comments(self):
+        self.assertEqual(sql_indent_for_newline("SELECT '('"), "")
+        self.assertEqual(sql_indent_for_newline("SELECT 1 -- ( ignored"), "")
+        tick = chr(96)
+        self.assertEqual(sql_indent_for_newline("SELECT " + tick + "col(" + tick), "")
+
+    def test_delimiter_match_handles_nested_pairs_in_both_directions(self):
+        source = "SELECT COALESCE((a + b), JSON_OBJECT('x', [1, 2]))"
+        open_position = source.index("(")
+        closing_position = source.rfind(")")
+        self.assertEqual(
+            find_matching_delimiter(source, open_position),
+            (open_position, closing_position),
+        )
+        self.assertEqual(
+            find_matching_delimiter(source, closing_position + 1),
+            (open_position, closing_position),
+        )
+
+    def test_delimiter_match_ignores_string_comment_and_backtick_delimiters(self):
+        tick = chr(96)
+        source = "SELECT ('('), " + tick + "column)" + tick + " /* ) */ -- )\nFROM t"
+        first_open = source.index("(")
+        self.assertEqual(
+            find_matching_delimiter(source, first_open),
+            (first_open, source.index(")", first_open)),
+        )
+
+    def test_delimiter_match_returns_none_for_mismatched_or_absent_pairs(self):
+        source = "SELECT ([)]"
+        self.assertIsNone(find_matching_delimiter(source, source.index("(")))
+        self.assertIsNone(find_matching_delimiter("SELECT 1", 2))
+
+    def test_edit_helpers_validate_input(self):
+        with self.assertRaises(TypeError):
+            toggle_sql_line_comments(None)
+        with self.assertRaises(ValueError):
+            adjust_sql_indentation("SELECT 1", indent_unit="x")
+        with self.assertRaises(ValueError):
+            sql_indent_for_newline("SELECT", indent_width=0)
+        with self.assertRaises(TypeError):
+            find_matching_delimiter(None, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -7,6 +7,7 @@ warns before saving and never auto-executes a loaded bookmark.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from pathlib import Path
 import tkinter as tk
@@ -154,6 +155,168 @@ MAX_SQL_BOOKMARK_CHARS = 50_000
 MAX_SQL_FILE_BYTES = 5 * 1024 * 1024
 
 
+
+def toggle_sql_line_comments(source):
+    """Toggle MySQL line comments across a block while preserving indentation and EOLs."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    lines = source.splitlines(keepends=True)
+    bodies = []
+    for line in lines:
+        if line.endswith("\r\n"):
+            bodies.append((line[:-2], "\r\n"))
+        elif line.endswith(("\n", "\r")):
+            bodies.append((line[:-1], line[-1:]))
+        else:
+            bodies.append((line, ""))
+
+    nonblank = [body for body, _ending in bodies if body.strip()]
+    if not nonblank:
+        return source
+    all_commented = all(
+        re.match(r"^[ \t]*--[ \t]", body) is not None
+        for body in nonblank
+    )
+    output = []
+    for body, ending in bodies:
+        if not body.strip():
+            output.append(body + ending)
+            continue
+        indent_length = len(body) - len(body.lstrip(" \t"))
+        indent, content = body[:indent_length], body[indent_length:]
+        if all_commented:
+            content = re.sub(r"^--[ \t]", "", content, count=1)
+        elif re.match(r"^--[ \t]", content) is None:
+            content = "-- " + content
+        output.append(indent + content + ending)
+    return "".join(output)
+
+
+def adjust_sql_indentation(source, unindent=False, indent_unit="    "):
+    """Indent or unindent each nonblank line in a selected SQL block."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    if not isinstance(indent_unit, str) or not indent_unit or not indent_unit.isspace():
+        raise ValueError("Indent unit must contain whitespace.")
+    lines = source.splitlines(keepends=True)
+    output = []
+    for line in lines:
+        if line.endswith("\r\n"):
+            body, ending = line[:-2], "\r\n"
+        elif line.endswith(("\n", "\r")):
+            body, ending = line[:-1], line[-1:]
+        else:
+            body, ending = line, ""
+        if not body.strip():
+            output.append(body + ending)
+        elif not unindent:
+            output.append(indent_unit + body + ending)
+        elif body.startswith(indent_unit):
+            output.append(body[len(indent_unit):] + ending)
+        elif body.startswith("\t"):
+            output.append(body[1:] + ending)
+        elif body.startswith(" "):
+            count = min(len(indent_unit), len(body) - len(body.lstrip(" ")))
+            output.append(body[count:] + ending)
+        else:
+            output.append(body + ending)
+    return "".join(output)
+
+
+def sql_indent_for_newline(before_cursor, indent_width=4):
+    """Compute conservative SQL indentation for the line inserted at the caret."""
+    if not isinstance(before_cursor, str):
+        raise TypeError("SQL source must be text.")
+    if not isinstance(indent_width, int) or not 1 <= indent_width <= 16:
+        raise ValueError("Indent width must be between 1 and 16.")
+    line = before_cursor.rsplit("\n", 1)[-1].rstrip("\r")
+    indent = line[:len(line) - len(line.lstrip(" \t"))]
+    content = line[len(indent):].rstrip()
+    unit = " " * indent_width
+    if not content:
+        return indent
+    if content.startswith((")", "]", "}")):
+        if indent.endswith(unit):
+            return indent[:-indent_width]
+        if indent.endswith("\t"):
+            return indent[:-1]
+        return indent
+
+    last = len(content) - 1
+    ignored = any(
+        kind in {"string", "comment", "identifier"} and start <= last < end
+        for kind, start, end in sql_highlight_spans(content)
+    )
+    if not ignored and content[-1] in "([{":
+        return indent + unit
+    clause_continuation = re.search(
+        r"\b(?:SELECT|FROM|WHERE|HAVING|GROUP\s+BY|ORDER\s+BY|UNION|JOIN|"
+        r"LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|CROSS\s+JOIN|ON|AND|OR|SET|VALUES)\s*$",
+        content,
+        re.IGNORECASE,
+    )
+    if clause_continuation:
+        return indent + unit
+    return indent
+
+
+def find_matching_delimiter(source, cursor_offset):
+    """Find the matching (), [] or {} delimiter, ignoring strings and comments."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    if not isinstance(cursor_offset, int):
+        raise TypeError("Cursor offset must be an integer.")
+    if not source:
+        return None
+    ignored = bytearray(len(source))
+    for kind, start, end in sql_highlight_spans(source):
+        if kind in {"comment", "string", "identifier"}:
+            ignored[start:end] = b"\x01" * (end - start)
+
+    cursor_offset = max(0, min(cursor_offset, len(source)))
+    candidate = None
+    for position in (cursor_offset, cursor_offset - 1):
+        if 0 <= position < len(source) and not ignored[position] and source[position] in "()[]{}":
+            candidate = position
+            break
+    if candidate is None:
+        return None
+
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    reverse = {value: key for key, value in pairs.items()}
+    char = source[candidate]
+    if char in pairs:
+        stack = [pairs[char]]
+        for position in range(candidate + 1, len(source)):
+            if ignored[position]:
+                continue
+            current = source[position]
+            if current in pairs:
+                stack.append(pairs[current])
+            elif current in reverse:
+                if not stack or current != stack[-1]:
+                    return None
+                stack.pop()
+                if not stack:
+                    return (candidate, position)
+        return None
+
+    stack = [reverse[char]]
+    for position in range(candidate - 1, -1, -1):
+        if ignored[position]:
+            continue
+        current = source[position]
+        if current in reverse:
+            stack.append(reverse[current])
+        elif current in pairs:
+            if not stack or current != stack[-1]:
+                return None
+            stack.pop()
+            if not stack:
+                return (position, candidate)
+    return None
+
+
 def sanitize_sql_bookmarks(value):
     """Return bounded, de-duplicated bookmarks containing only name and SQL text."""
     if not isinstance(value, (list, tuple)):
@@ -245,6 +408,7 @@ class SQLWorkspaceWindow:
             ("Save As…", self.save_current_as, "save_as_button"),
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
             ("Format", self.format_current, "format_button"),
+            ("Comment  (Ctrl+/)", self.toggle_comment, "comment_button"),
             ("Find / Replace  (Ctrl+F)", self.toggle_find, "find_button"),
             ("Close Tab", self.close_current_tab, "close_button"),
         ):
@@ -315,6 +479,7 @@ class SQLWorkspaceWindow:
         self.window.bind("<Control-f>", lambda _event: (self.toggle_find(), "break")[1])
         self.window.bind("<F3>", lambda _event: (self.find_next(), "break")[1])
         self.window.bind("<Shift-F3>", lambda _event: (self.find_next(backwards=True), "break")[1])
+        self.window.bind("<Control-slash>", lambda _event: (self.toggle_comment(), "break")[1])
 
     def _current_tab(self):
         selected = self.notebook.select()
@@ -409,6 +574,28 @@ class SQLWorkspaceWindow:
             editor.tag_add("sql_current_line", f"{line}.0", f"{line}.0 lineend")
             editor.tag_lower("sql_current_line")
             editor.tag_raise("sel")
+            self._update_delimiter_match(tab)
+        except tk.TclError:
+            pass
+
+    def _update_delimiter_match(self, tab):
+        editor = tab.get("editor")
+        if editor is None:
+            return
+        try:
+            editor.tag_remove("sql_matching_delimiter", "1.0", "end")
+            source = editor.get("1.0", "end-1c")
+            offset = len(editor.get("1.0", "insert"))
+            match = find_matching_delimiter(source, offset)
+            if match:
+                for position in match:
+                    editor.tag_add(
+                        "sql_matching_delimiter",
+                        f"1.0+{position}c",
+                        f"1.0+{position + 1}c",
+                    )
+                editor.tag_raise("sql_matching_delimiter")
+                editor.tag_raise("sel")
         except tk.TclError:
             pass
 
@@ -459,6 +646,102 @@ class SQLWorkspaceWindow:
                     )
         except (tk.TclError, ValueError):
             pass
+
+    def _selected_line_bounds(self, editor):
+        selection = editor.tag_ranges("sel")
+        if len(selection) >= 2:
+            first = editor.index(selection[0])
+            last = editor.index(selection[1])
+            first_line = int(first.split(".")[0])
+            last_line, last_column = (int(part) for part in last.split("."))
+            if last_line > first_line and last_column == 0:
+                last_line -= 1
+            return first_line, max(first_line, last_line), True
+        line = int(editor.index("insert").split(".")[0])
+        return line, line, False
+
+    def _transform_selected_lines(self, transform):
+        tab = self._current_tab()
+        if not tab:
+            return False
+        editor = tab["editor"]
+        first_line, last_line, _had_selection = self._selected_line_bounds(editor)
+        start = f"{first_line}.0"
+        end = f"{last_line}.end"
+        original = editor.get(start, end)
+        updated = transform(original)
+        if updated == original:
+            return False
+        editor.delete(start, end)
+        editor.insert(start, updated)
+        new_end = editor.index(f"{start}+{len(updated)}c")
+        editor.tag_remove("sel", "1.0", "end")
+        editor.tag_add("sel", start, new_end)
+        editor.mark_set("insert", new_end)
+        editor.see("insert")
+        editor.edit_modified(True)
+        self._update_editor_stats(tab)
+        return True
+
+    def toggle_comment(self):
+        changed = self._transform_selected_lines(toggle_sql_line_comments)
+        self.status.set(
+            "SQL line comments toggled. Review the script before running."
+            if changed else "No nonblank SQL lines to comment or uncomment."
+        )
+        return changed
+
+    def indent_selection(self, unindent=False):
+        tab = self._current_tab()
+        if not tab:
+            return False
+        editor = tab["editor"]
+        selection = editor.tag_ranges("sel")
+        if len(selection) < 2:
+            if not unindent:
+                editor.insert("insert", "    ")
+                editor.edit_modified(True)
+                self._update_editor_stats(tab)
+                return True
+            line = int(editor.index("insert").split(".")[0])
+            start, end = f"{line}.0", f"{line}.end"
+            original = editor.get(start, end)
+            updated = adjust_sql_indentation(original, unindent=True)
+            if updated == original:
+                return False
+            column = int(editor.index("insert").split(".")[1])
+            removed = len(original) - len(updated)
+            editor.delete(start, end)
+            editor.insert(start, updated)
+            editor.mark_set("insert", f"{line}.{max(0, column - removed)}")
+            editor.edit_modified(True)
+            self._update_editor_stats(tab)
+            return True
+        return self._transform_selected_lines(
+            lambda value: adjust_sql_indentation(value, unindent=unindent)
+        )
+
+    def _indent_from_key(self, _tab):
+        self.indent_selection()
+        return "break"
+
+    def _unindent_from_key(self, _tab):
+        self.indent_selection(unindent=True)
+        return "break"
+
+    def _smart_newline(self, tab):
+        editor = tab["editor"]
+        selection = editor.tag_ranges("sel")
+        if len(selection) >= 2:
+            editor.delete(selection[0], selection[1])
+        before_cursor = editor.get("insert linestart", "insert")
+        indent = sql_indent_for_newline(before_cursor)
+        editor.insert("insert", "
+" + indent)
+        editor.edit_modified(True)
+        editor.see("insert")
+        self._update_editor_stats(tab)
+        return "break"
 
     def toggle_find(self):
         if self.find_bar.winfo_manager():
@@ -602,6 +885,7 @@ class SQLWorkspaceWindow:
         editor.tag_configure("sql_comment", foreground="#8995A7", font=("Consolas", 11, "italic"))
         editor.tag_configure("sql_constant", foreground="#C2410C", font=("Consolas", 11, "bold"))
         editor.tag_configure("sql_search_match", background="#FDE68A", foreground="#422006")
+        editor.tag_configure("sql_matching_delimiter", background="#BBF7D0", foreground="#14532D", underline=True)
         editor.tag_lower("sql_current_line")
 
         tab = {
@@ -617,6 +901,10 @@ class SQLWorkspaceWindow:
         editor.configure(yscrollcommand=lambda first, last, item=tab: self._on_editor_yview(item, first, last))
         gutter.bind("<Button-1>", lambda event, widget=editor: (widget.mark_set("insert", widget.index(f"@0,{event.y}")), widget.focus_set()))
         editor.bind("<KeyRelease>", lambda _event, item=tab: self._update_editor_stats(item), add="+")
+        editor.bind("<Return>", lambda _event, item=tab: self._smart_newline(item))
+        editor.bind("<Tab>", lambda _event, item=tab: self._indent_from_key(item))
+        editor.bind("<Shift-Tab>", lambda _event, item=tab: self._unindent_from_key(item))
+        editor.bind("<Control-slash>", lambda _event: (self.toggle_comment(), "break")[1])
         editor.bind("<ButtonRelease-1>", lambda _event, item=tab: self._update_editor_stats(item), add="+")
         editor.bind("<Configure>", lambda _event, item=tab: self._redraw_gutter(item), add="+")
         editor.bind("<MouseWheel>", lambda _event, item=tab: self._redraw_gutter(item), add="+")
