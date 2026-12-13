@@ -36,7 +36,7 @@ class SQLStatementLocatorTests(unittest.TestCase):
         )
         second = source.index("SELECT", source.index(";") + 1)
         span = sql_statement_span_at_offset(source, second + 2)
-        self.assertEqual(source[span[0]:span[1]], source[second - 1:])
+        self.assertEqual(source[span[0]:span[1]], source[second:])
 
     def test_ignores_semicolons_inside_line_and_block_comments(self):
         source = (
@@ -61,7 +61,7 @@ class SQLStatementLocatorTests(unittest.TestCase):
         source = "SELECT 1; SELECT 2;"
         boundary = source.index(";") + 1
         span = sql_statement_span_at_offset(source, boundary)
-        self.assertEqual(source[span[0]:span[1]], " SELECT 2;")
+        self.assertEqual(source[span[0]:span[1]], "SELECT 2;")
 
     def test_empty_or_comment_only_sql_has_no_statement(self):
         self.assertIsNone(sql_statement_span_at_offset("", 0))
