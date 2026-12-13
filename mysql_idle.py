@@ -57,7 +57,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sql_formatter import format_sql
-from database_dashboard import DatabaseDashboardWindow, collect_database_dashboard
+from database_dashboard import collect_database_dashboard
+from database_dashboard_ui import DatabaseDashboardWindow
 from sql_workspace import SQLWorkspaceWindow, sanitize_sql_bookmarks
 from database_backup import write_database_backup
 from result_comparison import compare_result_spools
