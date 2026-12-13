@@ -120,7 +120,7 @@ class GridClipboardTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.csv"
             destination = root / "selected.json"
-            full_value = "start\\t" + ("json-payload-" * 20) + "\\n東京, \\"quoted\\""
+            full_value = "start\t" + ("json-payload-" * 20) + '\n東京, "quoted"'
             with source.open("w", newline="", encoding="utf-8-sig") as handle:
                 writer = csv.writer(handle)
                 writer.writerow(["id", "payload"])
@@ -145,7 +145,7 @@ class GridClipboardTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.csv"
             destination = root / "selected.xlsx"
-            full_value = "start\\t" + ("xlsx-payload-" * 20) + "\\n東京"
+            full_value = "start\t" + ("xlsx-payload-" * 20) + '\n東京'
             with source.open("w", newline="", encoding="utf-8-sig") as handle:
                 writer = csv.writer(handle)
                 writer.writerow(["id", "payload", "formula_like"])
