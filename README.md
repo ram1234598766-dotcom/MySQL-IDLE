@@ -1,4 +1,4 @@
-# MySQL IDLE 3.2
+# MySQL IDLE 3.3
 
 **An advanced desktop SQL workspace for MySQL and MariaDB, with an optional authenticated Android companion.**
 
@@ -62,6 +62,7 @@ This release adds a bounded Schema Explorer and read-only query-plan diagnostics
 - Import local .sql or .txt files up to 2 MiB into the editor for review before execution.
 - Filter result previews, copy individual cells, copy filtered preview data, or export the complete CSV result.
 - Use query history and an expanded template library for server checks, row previews, counts, filters, joins, and starter DDL/DML.
+- Explicitly save up to 25 named SQL snippets on the current device, then load or delete them from the editor. Saving never executes a query; snippets are plain local text and should not contain passwords, tokens, or secrets.
 - Format SQL from the Android editor using the same desktop-hosted formatter before execution.
 - Run an estimated EXPLAIN for a single read-only SELECT and review access paths and index warnings.
 - Browse the active database's tables, columns, and indexes from the paired mobile workspace.
@@ -79,7 +80,7 @@ These controls reduce risk but do not replace least-privilege database accounts,
 
 ## Latest downloads
 
-Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.1 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
+Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.3 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
 
 | Package | Asset filename | Intended use |
 | --- | --- | --- |
@@ -308,6 +309,7 @@ The Android app is a companion interface; **the MySQL connection is made by the 
 - Pairing uses both the desktop master password and temporary code. The code has rate limits, and sessions expire after 30 minutes of inactivity.
 - The app keeps the mobile query history in page memory (up to 50 entries) and clears it on disconnect or session expiry. It does not write this history to persistent browser storage.
 - Imported SQL files are read locally by Android and loaded into the editor; they are not uploaded to the desktop until you explicitly execute a statement through the paired session.
+- SQL snippets are stored only when you explicitly save them, in the current browser/WebView's local storage (plain text, not encrypted or synced). Loading a snippet only fills the editor; it does not run SQL.
 - Result filtering and copying operate on the bounded on-screen preview. The separate CSV export downloads the complete streamed result.
 - If the desktop companion is stopped, the phone cannot use it until you start it again.
 
