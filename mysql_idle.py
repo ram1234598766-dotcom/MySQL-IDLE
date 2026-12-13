@@ -1928,11 +1928,7 @@ class DatabaseWorker(threading.Thread):
                 if kind == "shutdown":
                     break
                 if kind == "connect":
-                    try:
-                        self._connect(payload)
-                    except Exception:
-                        self.emit("connect_failed")
-                        raise
+                    self._connect(payload)
                 elif kind == "disconnect":
                     self._disconnect()
                 elif kind == "query":
@@ -2037,7 +2033,6 @@ class DatabaseWorker(threading.Thread):
         # A CA file is relevant only when certificate verification is explicitly
         # enabled. Ignore stale/optional CA paths in the default compatibility mode.
         if tls_verify and ssl_ca and not os.path.isfile(ssl_ca):
-            self.emit("connect_failed")
             self.output("MySQL CA certificate file was not found.\n", "error")
             return
         connection_options = {
@@ -2053,7 +2048,6 @@ class DatabaseWorker(threading.Thread):
         try:
             new_conn = pymysql.connect(**connection_options)
         except Exception as exc:
-            self.emit("connect_failed")
             self.output(fmt_error(exc) + "\n", "error")
             return
 
@@ -2075,7 +2069,7 @@ class DatabaseWorker(threading.Thread):
         self.current_db = database
         self.identifiers = set()
         self._emit_connection_state()
-        self.emit("connect_success")
+        self.emit("connect_success", params.get("encrypted_credentials"))
         self.output(f"Connected. Server version: {new_conn.get_server_info()}\n", "ok")
         self._refresh_state()
 
@@ -2793,7 +2787,6 @@ class MySQLIDLE:
         self._persisted_connection = None
         self._credential_vault_key = None
         self._credential_vault_salt = None
-        self._pending_encrypted_credentials = None
         self.mobile_server = None
         self._mobile_stopping = False
 
@@ -3643,14 +3636,10 @@ class MySQLIDLE:
                         except (tk.TclError, AttributeError):
                             pass
                 elif kind == "connect_success":
-                    pending_credentials, self._pending_encrypted_credentials = (
-                        self._pending_encrypted_credentials, None
-                    )
-                    if pending_credentials is not None:
+                    encrypted_record = event[1] if len(event) > 1 else None
+                    if encrypted_record is not None:
                         try:
-                            save_encrypted_mysql_credentials(
-                                MYSQL_CREDENTIALS_PATH, pending_credentials
-                            )
+                            save_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH, encrypted_record)
                             self.hint_var.set("MySQL connection saved securely for the next unlock.")
                         except (OSError, TypeError, ValueError):
                             logging.exception("Connected to MySQL, but could not save the encrypted credential vault")
@@ -3660,8 +3649,6 @@ class MySQLIDLE:
                                 "You may need to enter the MySQL account password again next time.",
                                 parent=self.root,
                             )
-                elif kind == "connect_failed":
-                    self._pending_encrypted_credentials = None
                 elif kind == "connection_state":
                     connected, info, current_db, identifiers = event[1:]
                     self.connected = connected
@@ -3694,8 +3681,6 @@ class MySQLIDLE:
                 elif kind == "task_done":
                     self.busy_count = max(0, self.busy_count - 1)
                     if self.busy_count == 0:
-                        if not self.connected:
-                            self._pending_encrypted_credentials = None
                         self.hint_var.set("")
                     else:
                         self.hint_var.set(f"{self.busy_count} tasks queued")
@@ -3912,17 +3897,17 @@ class MySQLIDLE:
                 "tls_verify": bool(defaults.get("tls_verify", DEFAULT_MYSQL_TLS_VERIFY)),
             }
             try:
-                self._pending_encrypted_credentials = encrypt_mysql_credentials_with_key(
+                encrypted_credentials = encrypt_mysql_credentials_with_key(
                     self._credential_vault_key, self._credential_vault_salt, credentials
                 )
             except (TypeError, ValueError):
                 logging.exception("Could not prepare the encrypted MySQL credential vault")
-                self._pending_encrypted_credentials = None
-            if self._pending_encrypted_credentials is not None:
+                encrypted_credentials = None
+            if encrypted_credentials is not None:
                 self._startup_retry_defaults = dict(credentials)
                 self._startup_reveal_pending = True
                 self.hint_var.set("Master password verified · connecting to MySQL and saving the encrypted login…")
-                self.connect(**credentials)
+                self.connect(**credentials, encrypted_credentials=encrypted_credentials)
                 one_time_mysql_password = None
                 return True
 
@@ -3964,7 +3949,6 @@ class MySQLIDLE:
             self.master_authenticated = True
         if dialog.result:
             if dialog.encrypted_credentials is not None:
-                self._pending_encrypted_credentials = dialog.encrypted_credentials
                 self._credential_vault_key = dialog.credential_key
                 self._credential_vault_salt = dialog.credential_salt
             # Master-password setup/verification occurs on this compact page. The
@@ -3979,7 +3963,9 @@ class MySQLIDLE:
             else:
                 self._startup_retry_defaults = None
                 self._startup_reveal_pending = False
-            self.connect(**dialog.result)
+            self.connect(
+                **dialog.result, encrypted_credentials=dialog.encrypted_credentials
+            )
             if not shell_was_hidden:
                 self.text.focus_set()
         elif initial_page or shell_was_hidden:
@@ -3988,11 +3974,15 @@ class MySQLIDLE:
         else:
             self.text.focus_set()
 
-    def connect(self, host, port, user, password, database, ssl_ca="", tls_verify=DEFAULT_MYSQL_TLS_VERIFY):
+    def connect(
+        self, host, port, user, password, database, ssl_ca="",
+        tls_verify=DEFAULT_MYSQL_TLS_VERIFY, encrypted_credentials=None,
+    ):
         self._queue_job("connect", {
             "host": host, "port": port, "user": user, "password": password,
             "database": database, "ssl_ca": ssl_ca, "tls_verify": bool(tls_verify),
             "autocommit": self.autocommit.get(),
+            "encrypted_credentials": encrypted_credentials,
         })
 
     def disconnect(self):
