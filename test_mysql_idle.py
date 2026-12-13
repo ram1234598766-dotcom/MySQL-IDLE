@@ -174,7 +174,7 @@ class GridClipboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_export_guard_") as tmp:
             root = Path(tmp)
             source = root / "source.csv"
-            source.write_text("id\\n1\\n", encoding="utf-8")
+            source.write_text("id\n1\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "different from the temporary result file"):
                 mysql_idle.export_result_rows(source, source, ["id"], [0])
             with self.assertRaisesRegex(ValueError, "Choose a .csv, .json, or .xlsx"):
