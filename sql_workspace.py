@@ -62,7 +62,7 @@ def sql_highlight_spans(source):
         char = source[index]
         if char == "#" or (
             source.startswith("--", index)
-            and (index + 2 == length or source[index + 2].isspace())
+            and index + 2 < length and source[index + 2].isspace()
         ):
             end = index
             while end < length and source[end] not in "\r\n":
@@ -257,10 +257,10 @@ class SQLWorkspaceWindow:
         self.find_var = tk.StringVar()
         self.replace_var = tk.StringVar()
         ttk.Label(self.find_bar, text="Find").pack(side=tk.LEFT, padx=(0, 6))
-        self.find_entry = ttk.Entry(self.find_bar, textvariable=self.find_var, width=28)
+        self.find_entry = ttk.Entry(self.find_bar, textvariable=self.find_var, width=18)
         self.find_entry.pack(side=tk.LEFT, padx=(0, 8))
         ttk.Label(self.find_bar, text="Replace").pack(side=tk.LEFT, padx=(0, 6))
-        self.replace_entry = ttk.Entry(self.find_bar, textvariable=self.replace_var, width=24)
+        self.replace_entry = ttk.Entry(self.find_bar, textvariable=self.replace_var, width=16)
         self.replace_entry.pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(self.find_bar, text="Previous", command=lambda: self.find_next(backwards=True)).pack(side=tk.LEFT, padx=2)
         ttk.Button(self.find_bar, text="Next", command=self.find_next).pack(side=tk.LEFT, padx=2)
@@ -342,6 +342,8 @@ class SQLWorkspaceWindow:
             tab["title"] = tab["path"].name
         self._sync_tab_caption(tab)
         self._refresh_controls()
+        self._schedule_highlight(tab)
+        self._update_editor_stats(tab)
 
     def _on_editor_modified(self, tab):
         editor = tab["editor"]
@@ -641,6 +643,8 @@ class SQLWorkspaceWindow:
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
                 widget.configure(state=tk.NORMAL if enabled else tk.DISABLED)
+        if tab is not None:
+            self._update_editor_stats(tab)
 
     def _button(self, parent, label, command):
         button = ttk.Button(parent, text=label, command=command)
@@ -736,6 +740,8 @@ class SQLWorkspaceWindow:
         tab["dirty"] = True
         self._sync_tab_caption(tab)
         self.status.set("SQL formatted. Review the result before running.")
+        self._schedule_highlight(tab)
+        self._update_editor_stats(tab)
 
     def run_current(self):
         tab = self._current_tab()
@@ -812,6 +818,8 @@ class SQLWorkspaceWindow:
         self._sync_tab_caption(tab)
         self.bookmark_name.set(bookmark["name"])
         self.status.set("Bookmark loaded into the editor only. Review it before running.")
+        self._schedule_highlight(tab)
+        self._update_editor_stats(tab)
 
     def remove_bookmark(self):
         name = self.bookmark_select.get().strip()

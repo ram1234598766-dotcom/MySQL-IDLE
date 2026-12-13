@@ -85,7 +85,7 @@ class SQLSyntaxHighlightTests(unittest.TestCase):
         self.assertEqual(comment_values, ["/* never closed"])
 
     def test_highlighter_does_not_mark_keyword_prefixes_or_mysql_double_hyphen_expression_as_comments(self):
-        source = "SELECTIVE, user_id--1, JOINED FROM table_name"
+        source = "SELECTIVE, user_id--1, JOINED FROM table_name, trailing--"
         spans = sql_highlight_spans(source)
         keywords = [source[start:end] for tag, start, end in spans if tag == "keyword"]
         comments = [source[start:end] for tag, start, end in spans if tag == "comment"]
