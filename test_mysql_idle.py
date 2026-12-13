@@ -393,8 +393,8 @@ class XLSXResultExportTests(unittest.TestCase):
                 writer = csv.writer(handle)
                 writer.writerow(["id", "note"])
                 writer.writerow(["1", "=SUM(A1:A2)"])
-                writer.writerow(["2", "東京 & <tag>\\nsecond line"])
-                writer.writerow(["3", "control\\x01 removed"])
+                writer.writerow(["2", "東京 & <tag>\nsecond line"])
+                writer.writerow(["3", "control\x01 removed"])
             previous_limit = csv.field_size_limit()
             exported = mysql_idle.export_csv_result_to_xlsx(
                 source, destination, ["id", "note"]
@@ -413,7 +413,7 @@ class XLSXResultExportTests(unittest.TestCase):
             third_row = rows[2].findall("x:c", namespace)
             self.assertEqual(
                 third_row[1].findtext("x:is/x:t", namespaces=namespace),
-                "東京 & <tag>\\nsecond line",
+                "東京 & <tag>\nsecond line",
             )
             fourth_row = rows[3].findall("x:c", namespace)
             self.assertEqual(
