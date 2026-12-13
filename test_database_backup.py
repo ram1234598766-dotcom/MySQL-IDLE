@@ -26,7 +26,9 @@ class FakeCursor:
         self.rows = []
         self.offset = 0
         self.description = None
-        if "information_schema.TABLES" in sql:
+        if "information_schema.SCHEMATA" in sql:
+            self.rows = [("demo",)]
+        elif "information_schema.TABLES" in sql:
             self.rows = [("users", "BASE TABLE"), ("user_view", "VIEW")]
         elif "information_schema.COLUMNS" in sql:
             self.rows = [("id", ""), ("name", ""), ("payload", "")]
@@ -92,6 +94,8 @@ class DatabaseBackupTests(unittest.TestCase):
             self.assertEqual(result["rows"], 2)
             self.assertGreater(result["bytes"], 0)
             self.assertIn("CREATE DATABASE IF NOT EXISTS `demo`;", text)
+            self.assertIn("SET @MYSQL_IDLE_OLD_SQL_MODE=@@SESSION.SQL_MODE;", text)
+            self.assertIn("SET SESSION SQL_MODE=@MYSQL_IDLE_OLD_SQL_MODE;", text)
             self.assertIn("CREATE TABLE `users`", text)
             self.assertIn("INSERT INTO `demo`.`users`", text)
             self.assertIn("O\\'Reilly", text)
