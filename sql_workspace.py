@@ -829,7 +829,6 @@ class SQLWorkspaceWindow:
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
             ("Run Statement  (Alt+Enter)", self.run_statement_at_cursor, "run_statement_button"),
             ("Run Selection", self.run_selection, "run_selection_button"),
-            ("Cancel Query", self.cancel_current_query, "cancel_button"),
             ("Validate SQL", self.validate_current, "validate_button"),
             ("Complete  (Ctrl+Space)", self.show_completions, "completion_button"),
             ("Format", self.format_current, "format_button"),
@@ -893,6 +892,10 @@ class SQLWorkspaceWindow:
         status_bar = ttk.Frame(shell)
         status_bar.pack(fill=tk.X, pady=(7, 0))
         ttk.Label(status_bar, textvariable=self.status, anchor="w").pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.cancel_button = ttk.Button(
+            status_bar, text="Cancel Query", command=self.cancel_current_query, state=tk.DISABLED
+        )
+        self.cancel_button.pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Label(status_bar, textvariable=self.execution_status, anchor="e", foreground="#2563EB").pack(side=tk.RIGHT, padx=(10, 12))
         ttk.Label(status_bar, textvariable=self.editor_stats, anchor="e", foreground="#64748B").pack(side=tk.RIGHT)
 
