@@ -51,6 +51,21 @@ class FakeCursor:
                 "rows_examined_per_scan": 2500, "possible_keys": ["idx_users_id"],
             }}}),)
             self.description = (("EXPLAIN",),)
+        elif normalized.startswith("select version(), database()"):
+            self.one = ("8.0-test", "demo", "desktop-db", 3306, "utf8mb4", "utf8mb4_general_ci", 151, 0)
+            self.description = (("VERSION()",),)
+        elif normalized.startswith("show global status"):
+            self.rows = [("Uptime", "3600"), ("Threads_connected", "4"), ("Questions", "1200"), ("Slow_queries", "2")]
+            self.description = (("Variable_name",), ("Value",))
+        elif "group by table_type" in normalized:
+            self.rows = [("BASE TABLE", 1, 12, 4096, 1024), ("VIEW", 0, 0, 0, 0)]
+            self.description = (("TABLE_TYPE",),)
+        elif "group by engine" in normalized:
+            self.rows = [("InnoDB", 1, 12, 4096, 1024)]
+            self.description = (("ENGINE",),)
+        elif "order by (coalesce(data_length" in normalized:
+            self.rows = [("users", "InnoDB", 12, 4096, 1024, None, None)]
+            self.description = (("TABLE_NAME",),)
         elif "from information_schema.tables" in normalized:
             self.rows = [("users", "BASE TABLE", "InnoDB", 12)]
             self.description = (("TABLE_NAME",),)
@@ -200,6 +215,9 @@ class MobileCompanionHTTPTests(unittest.TestCase):
             self.assertIn('id="formatBtn"', body)
             self.assertIn("api('/api/format',{sql})", body)
             self.assertIn('id="explainBtn"', body)
+            self.assertIn('id="dashboardBtn"', body)
+            self.assertIn('id="dashboardPanel"', body)
+            self.assertIn("api('/api/dashboard',{},'GET')", body)
             self.assertIn('id="schemaBtn"', body)
             self.assertIn("api('/api/explain',{sql})", body)
             self.assertIn("api('/api/schema',{},'GET')", body)
@@ -246,6 +264,29 @@ class MobileCompanionHTTPTests(unittest.TestCase):
             with self.assertRaises(HTTPError) as err:
                 self.request_json("/api/explain", {"sql": "SELECT 1; SELECT 2"}, token=token)
             self.assertEqual(err.exception.code, 400)
+        finally:
+            mobile_companion.pymysql.connect = original_connect
+
+    def test_dashboard_endpoint_is_authenticated_and_returns_live_metrics(self):
+        with self.assertRaises(HTTPError) as err:
+            self.request_json("/api/dashboard", method="GET")
+        self.assertEqual(err.exception.code, 401)
+
+        original_connect = mobile_companion.pymysql.connect
+        mobile_companion.pymysql.connect = lambda **kwargs: FakeConnection()
+        token = self.pair()
+        try:
+            self.request_json("/api/connect", {
+                "host": "localhost", "port": 3306, "user": "tester", "database": "demo",
+            }, token=token)
+            status, dashboard = self.request_json("/api/dashboard", token=token, method="GET")
+            self.assertEqual(status, 200)
+            self.assertEqual(dashboard["database"], "demo")
+            self.assertEqual(dashboard["summary"]["tables"], 1)
+            self.assertEqual(dashboard["summary"]["estimated_rows"], 12)
+            self.assertEqual(dashboard["largest_tables"][0]["name"], "users")
+            self.assertEqual(dashboard["server"]["version"], "8.0-test")
+            self.assertEqual(dashboard["status"]["slow_queries"], 2)
         finally:
             mobile_companion.pymysql.connect = original_connect
 
