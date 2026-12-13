@@ -1,5 +1,6 @@
 """Focused regression tests for MySQL IDLE's pure parsing and streaming helpers."""
 import csv
+import io
 import json
 import importlib
 import logging
@@ -27,6 +28,23 @@ if importlib.util.find_spec("pymysql") is None:
 import mysql_idle
 import result_comparison
 from result_comparison import compare_result_spools
+
+
+class GridClipboardTests(unittest.TestCase):
+    def test_grid_clipboard_tsv_round_trips_tabs_newlines_quotes_and_unicode(self):
+        columns = ["id", "description"]
+        rows = [
+            ["1", 'first\\tsecond\\n"quoted"'],
+            ["2", "東京"],
+            ["3", ""],
+        ]
+        payload = mysql_idle.format_grid_clipboard_tsv(columns, rows)
+        parsed = list(csv.reader(io.StringIO(payload, newline=""), delimiter="\\t"))
+        self.assertEqual(parsed, [columns, *rows])
+
+    def test_grid_clipboard_rejects_mismatched_row_width(self):
+        with self.assertRaisesRegex(ValueError, "match the selected column count"):
+            mysql_idle.format_grid_clipboard_tsv(["id", "name"], [["1"]])
 
 
 class FakeCursor:

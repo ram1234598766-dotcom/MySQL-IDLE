@@ -38,6 +38,7 @@ Notes
 import csv
 import json
 import html
+import io
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -338,6 +339,22 @@ def format_table(columns, rows):
         lines.append("| " + " | ".join(cells) + " |")
     lines.append(sep)
     return "\n".join(lines)
+
+
+def format_grid_clipboard_tsv(columns, rows):
+    """Serialize result-grid rows as spreadsheet-ready tab-delimited text."""
+    headers = [str(column) for column in columns]
+    output = io.StringIO(newline="")
+    writer = csv.writer(
+        output, delimiter="\\t", quotechar='"',
+        quoting=csv.QUOTE_MINIMAL, lineterminator="\\n",
+    )
+    writer.writerow(headers)
+    for row in rows:
+        if len(row) != len(headers):
+            raise ValueError("Every result-grid row must match the selected column count.")
+        writer.writerow(["" if value is None else str(value) for value in row])
+    return output.getvalue()
 
 
 def quote_ident(name):
@@ -4360,6 +4377,75 @@ class MySQLIDLE:
 
             insert_batch()
 
+        def copy_grid_rows(item_ids, empty_message):
+            """Copy fully rendered preview rows using the currently visible columns."""
+            if not state["loaded"]:
+                status_var.set("Wait for the preview to finish rendering before copying.")
+                return
+            selected_ids = list(item_ids)
+            if not selected_ids:
+                status_var.set(empty_message)
+                return
+            visible_indices = [
+                index for index, cid in enumerate(ids) if visibility[cid].get()
+            ]
+            headers = [columns[index] for index in visible_indices]
+            rows = []
+            for item_id in selected_ids:
+                values = tree.item(item_id, "values")
+                rows.append([
+                    values[index] if index < len(values) else ""
+                    for index in visible_indices
+                ])
+            try:
+                payload = format_grid_clipboard_tsv(headers, rows)
+                win.clipboard_clear()
+                win.clipboard_append(payload)
+                win.update_idletasks()
+            except (tk.TclError, ValueError) as exc:
+                status_var.set(f"Clipboard copy failed: {exc}")
+                return
+            status_var.set(
+                f"Copied {len(rows):,} row(s) across {len(headers):,} visible column(s)."
+            )
+
+        def copy_selected_rows():
+            copy_grid_rows(tree.selection(), "Select one or more rows to copy.")
+
+        def copy_all_preview_rows():
+            copy_grid_rows(
+                tree.get_children(""),
+                "There are no filtered preview rows to copy.",
+            )
+
+        def select_all_rows():
+            if not state["loaded"]:
+                status_var.set("Wait for the preview to finish rendering before selecting rows.")
+                return
+            items = tree.get_children("")
+            if items:
+                tree.selection_set(items)
+                status_var.set(f"Selected all {len(items):,} filtered preview row(s).")
+
+        def show_grid_context_menu(event):
+            row_id = tree.identify_row(event.y)
+            if row_id and row_id not in tree.selection():
+                tree.selection_set(row_id)
+            try:
+                grid_menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                grid_menu.grab_release()
+
+        grid_menu = tk.Menu(win, tearoff=0)
+        grid_menu.add_command(label="Copy Selected Rows\\tCtrl+C", command=copy_selected_rows)
+        grid_menu.add_command(label="Copy All Filtered Preview Rows", command=copy_all_preview_rows)
+        grid_menu.add_separator()
+        grid_menu.add_command(label="Select All\\tCtrl+A", command=select_all_rows)
+        tree.bind("<Control-c>", lambda _event: (copy_selected_rows(), "break")[1])
+        tree.bind("<Control-a>", lambda _event: (select_all_rows(), "break")[1])
+        tree.bind("<Button-3>", show_grid_context_menu)
+
+        ttk.Button(toolbar, text="Copy Selected", command=copy_selected_rows).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(toolbar, text="Apply", command=apply_filter).pack(side=tk.LEFT, padx=(0, 5))
         ttk.Button(toolbar, text="Clear", command=lambda: (filter_var.set(""), apply_filter())).pack(side=tk.LEFT)
         filter_entry.bind("<Return>", apply_filter)
