@@ -8,6 +8,7 @@ excluded and documented in the dump header.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -126,8 +127,12 @@ def write_database_backup(connection, database: str, destination, *,
                     raise DatabaseBackupError(
                         f"MySQL did not return the default character set and collation for {database!r}."
                     )
-                default_charset = quote_identifier(str(schema_row[1]))
-                default_collation = quote_identifier(str(schema_row[2]))
+                default_charset = str(schema_row[1])
+                default_collation = str(schema_row[2])
+                if not re.fullmatch(r"[A-Za-z0-9_]+", default_charset):
+                    raise DatabaseBackupError("The database default character set name was not valid.")
+                if not re.fullmatch(r"[A-Za-z0-9_]+", default_collation):
+                    raise DatabaseBackupError("The database default collation name was not valid.")
                     raise DatabaseBackupError(
                         f"Database {database!r} does not exist or is not visible to this MySQL account."
                     )
