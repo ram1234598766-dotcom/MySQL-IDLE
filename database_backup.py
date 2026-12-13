@@ -109,7 +109,10 @@ def write_database_backup(connection, database: str, destination, *,
             )
             write("SET NAMES utf8mb4;\n")
             write("SET FOREIGN_KEY_CHECKS=0;\n")
-            write(f"CREATE DATABASE IF NOT EXISTS {database_sql};\n")
+            write(
+                f"CREATE DATABASE IF NOT EXISTS {database_sql} "
+                f"DEFAULT CHARACTER SET {default_charset} COLLATE {default_collation};\\n"
+            )
             write(f"USE {database_sql};\n\n")
 
             with connection.cursor() as metadata:
@@ -117,7 +120,17 @@ def write_database_backup(connection, database: str, destination, *,
                     "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
                     (database,),
                 )
-                if not metadata.fetchone():
+                schema_row = metadata.fetchone()
+                if not schema_row:
+                    raise DatabaseBackupError(
+                        f"Database {database!r} does not exist or is not visible to this MySQL account."
+                    )
+                if len(schema_row) < 3 or not schema_row[1] or not schema_row[2]:
+                    raise DatabaseBackupError(
+                        f"MySQL did not return the default character set and collation for {database!r}."
+                    )
+                default_charset = quote_identifier(str(schema_row[1]))
+                default_collation = quote_identifier(str(schema_row[2]))
                     raise DatabaseBackupError(
                         f"Database {database!r} does not exist or is not visible to this MySQL account."
                     )
