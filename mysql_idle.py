@@ -1421,7 +1421,7 @@ class DatabaseWorker(threading.Thread):
         )
 
     def _read_schema_compare_metadata(self, database):
-        """Read a bounded BASE TABLE + COLUMN metadata snapshot, with no DDL/DML."""
+        """Read bounded table, column, index and foreign-key metadata only."""
         database_sql = quote_schema_identifier(str(database or ""))
         with self.conn.cursor() as cur:
             cur.execute(
@@ -1452,9 +1452,37 @@ class DatabaseWorker(threading.Thread):
                 (database, MAX_COMPARE_COLUMNS + 1),
             )
             column_rows = cur.fetchall()
+            cur.execute(
+                "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, "
+                "SUB_PART, COLLATION, INDEX_TYPE FROM information_schema.STATISTICS "
+                "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX LIMIT %s",
+                (database, MAX_COMPARE_COLUMNS + 1),
+            )
+            index_rows = cur.fetchall()
+            cur.execute(
+                "SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME, k.ORDINAL_POSITION, "
+                "k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, "
+                "r.UPDATE_RULE, r.DELETE_RULE "
+                "FROM information_schema.KEY_COLUMN_USAGE AS k "
+                "LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS r "
+                "ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.TABLE_NAME=k.TABLE_NAME "
+                "AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME "
+                "WHERE k.CONSTRAINT_SCHEMA=%s AND k.REFERENCED_TABLE_NAME IS NOT NULL "
+                "ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION LIMIT %s",
+                (database, MAX_COMPARE_COLUMNS + 1),
+            )
+            foreign_key_rows = cur.fetchall()
         if len(column_rows) > MAX_COMPARE_COLUMNS:
             raise SchemaComparisonError(
                 f"Database {database!r} exceeds the {MAX_COMPARE_COLUMNS:,}-column comparison limit."
+            )
+        if len(index_rows) > MAX_COMPARE_COLUMNS:
+            raise SchemaComparisonError(
+                f"Database {database!r} exceeds the {MAX_COMPARE_COLUMNS:,}-index metadata-row comparison limit."
+            )
+        if len(foreign_key_rows) > MAX_COMPARE_COLUMNS:
+            raise SchemaComparisonError(
+                f"Database {database!r} exceeds the {MAX_COMPARE_COLUMNS:,}-foreign-key metadata-row comparison limit."
             )
         columns = {}
         for row in column_rows:
@@ -1471,7 +1499,42 @@ class DatabaseWorker(threading.Thread):
                 "generation_expression": row[9],
                 "comment": row[10],
             })
-        return {"tables": tables, "columns": columns, "database_sql": database_sql}
+        indexes = {}
+        for row in index_rows:
+            table, name = str(row[0]), str(row[1])
+            key = (table, name)
+            item = indexes.setdefault(key, {
+                "table": table, "name": name, "unique": not bool(row[2]),
+                "index_type": str(row[7] or ""),
+                "columns": [],
+            })
+            item["columns"].append({
+                "position": int(row[3] or 0), "column": row[4],
+                "prefix_length": row[5], "collation": row[6],
+            })
+        foreign_keys = {}
+        for row in foreign_key_rows:
+            table, name = str(row[0]), str(row[1])
+            key = (table, name)
+            item = foreign_keys.setdefault(key, {
+                "table": table, "name": name,
+                "referenced_schema": str(row[4] or ""),
+                "referenced_table": str(row[5] or ""),
+                "referenced_columns": [],
+                "columns": [],
+                "update_rule": str(row[7] or ""),
+                "delete_rule": str(row[8] or ""),
+            })
+            item["columns"].append({
+                "position": int(row[3] or 0), "column": str(row[2] or ""),
+            })
+            item["referenced_columns"].append(str(row[6] or ""))
+        return {
+            "tables": tables, "columns": columns,
+            "indexes": list(indexes.values()),
+            "foreign_keys": list(foreign_keys.values()),
+            "database_sql": database_sql,
+        }
 
     def _compare_schemas(self, payload):
         """Read two schemas on the active connection and emit an additive SQL preview."""
@@ -1503,6 +1566,10 @@ class DatabaseWorker(threading.Thread):
             source_columns=source["columns"],
             target_columns=target["columns"],
             source_create_statements=create_statements,
+            source_indexes=[item for item in source["indexes"] if item["table"] in set(source["tables"]) & set(target["tables"])],
+            target_indexes=[item for item in target["indexes"] if item["table"] in set(source["tables"]) & set(target["tables"])],
+            source_foreign_keys=[item for item in source["foreign_keys"] if item["table"] in set(source["tables"]) & set(target["tables"])],
+            target_foreign_keys=[item for item in target["foreign_keys"] if item["table"] in set(source["tables"]) & set(target["tables"])],
         )
         self.emit("schema_compare_result", result)
 
