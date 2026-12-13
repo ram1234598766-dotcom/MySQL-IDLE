@@ -137,7 +137,7 @@ The APK is signed and the release workflow checks its signature, target API, per
 3. Use the Start Menu or desktop shortcut to launch **MySQL IDLE**. The branded **Connect to MySQL** page opens automatically.
 4. On first launch, create and confirm your master password, then enter the initial MySQL/MariaDB connection details and select **Connect**.
 5. On every later launch, a dedicated **Unlock MySQL IDLE** window asks only for your master password. After successful verification, the main workspace opens immediately without asking for MySQL host, username, or database password.
-6. Connect when ready using **File → Connect** (or **Ctrl+N**). Your saved host, port, username, database, and TLS preferences are prefilled; enter the MySQL account password at connection time because it is never stored by the app.
+6. The app reconnects automatically after a successful master-password unlock. Use **File → Connect** (or **Ctrl+N**) only to change the server/login or to enter credentials again when no encrypted vault is available; a successful connection updates the vault.
 
 Alternative packages:
 
@@ -195,10 +195,10 @@ Keep both passwords safe. If the master password is lost, the encrypted MySQL cr
 
 ## Connect to MySQL or MariaDB
 
-1. Start MySQL IDLE and unlock it with your master password. On first launch, master-password creation is part of the initial setup.
-2. After the workspace opens, use **File → Connect** or press `Ctrl+N`.
-3. Enter the MySQL server host, port (usually `3306`), username, the **MySQL account password**, and optional default database. Saved non-secret settings are prefilled.
-4. Select **Connect**. The app uses the MySQL account credentials for the database connection; the master password is not used as the MySQL credential.
+1. Start MySQL IDLE. On first launch, create and confirm the master password and enter the initial MySQL login in the setup form.
+2. After first successful connection, the MySQL account credentials are protected in the encrypted vault.
+3. On subsequent launches, enter only the master password. MySQL IDLE decrypts the saved login and reconnects automatically.
+4. Use **File → Connect** or `Ctrl+N` to change the server/login or enroll a replacement MySQL password. A new vault is saved only after that connection succeeds.
 
 
 ### TLS options
@@ -338,7 +338,7 @@ Read [SECURITY.md](SECURITY.md) before deploying the app in a sensitive environm
 
 ### Credentials and history
 
-- MySQL account passwords are not written to persistent connection preferences.
+- MySQL account passwords are not written to settings.json or named connection profiles. They are kept only in the separate master-password-encrypted credential vault.
 - The desktop master password is represented by a salted PBKDF2-HMAC-SHA256 verifier.
 - Desktop SQL history is memory-only by default. Setting `MYSQLIDLE_SAVE_HISTORY=1` opts in to disk persistence.
 - Mobile query history exists in page memory and is cleared on disconnect or session expiry.
