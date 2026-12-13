@@ -993,6 +993,7 @@ def load_config():
 def save_config(cfg):
     """Write preferences atomically; defensively strip credentials before disk I/O."""
     safe_cfg = dict(cfg) if isinstance(cfg, dict) else {}
+    safe_cfg["experience_mode"] = normalize_experience_mode(safe_cfg.get("experience_mode"))
     last = safe_cfg.get("last_connection")
     if isinstance(last, dict):
         last = dict(last)
