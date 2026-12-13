@@ -1828,6 +1828,8 @@ class MasterPasswordDialog(tk.Toplevel):
                 parent=self,
             )
             self.password_var.set("")
+            if self.mysql_password_required:
+                self.mysql_password_var.set("")
             self.password_entry.focus_set()
         else:
             messagebox.showerror(
