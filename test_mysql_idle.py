@@ -892,5 +892,72 @@ class ResultStreamingTests(unittest.TestCase):
             self.assertEqual(len(rows[0][1]), 1000)  # full data remains exportable
 
 
+class QueryBatchOutcomeTests(unittest.TestCase):
+    class AllowGovernor:
+        @staticmethod
+        def _digest(statement):
+            return str(statement)
+
+        @staticmethod
+        def check_sql(statement, externally_approved=False):
+            return {"decision": "allow", "reason": "", "risk": "low"}
+
+        @staticmethod
+        def fingerprint(statement):
+            return "test-fingerprint"
+
+    class DenyGovernor(AllowGovernor):
+        @staticmethod
+        def check_sql(statement, externally_approved=False):
+            return {"decision": "block", "reason": "test policy block", "risk": "high"}
+
+    def make_worker(self, execute):
+        worker = mysql_idle.DatabaseWorker.__new__(mysql_idle.DatabaseWorker)
+        worker.conn = object()
+        worker.governor = self.AllowGovernor()
+        worker.output = lambda *args, **kwargs: None
+        worker._execute_statement = execute
+        return worker
+
+    def test_query_batch_reports_success_count_and_elapsed_time(self):
+        worker = self.make_worker(lambda _statement: True)
+        result = worker._run_query_batch(["SELECT 1", "SELECT 2"], stop_on_error=True)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["completed"], 2)
+        self.assertEqual(result["total"], 2)
+        self.assertGreaterEqual(result["elapsed"], 0.0)
+
+    def test_query_batch_reports_partial_failure_without_claiming_success(self):
+        calls = []
+        def execute(statement):
+            calls.append(statement)
+            return statement != "SELECT fail"
+        worker = self.make_worker(execute)
+        result = worker._run_query_batch(
+            ["SELECT 1", "SELECT fail", "SELECT 3"], stop_on_error=True
+        )
+        self.assertFalse(result["success"])
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(calls, ["SELECT 1", "SELECT fail"])
+
+    def test_query_batch_policy_block_returns_failed_outcome_without_execution(self):
+        worker = self.make_worker(lambda _statement: self.fail("blocked SQL must not execute"))
+        worker.governor = self.DenyGovernor()
+        result = worker._run_query_batch(["DROP TABLE important"], stop_on_error=True)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["completed"], 0)
+        self.assertEqual(result["total"], 1)
+
+    def test_query_batch_reports_disconnected_state(self):
+        worker = self.make_worker(lambda _statement: self.fail("disconnected SQL must not execute"))
+        worker.conn = None
+        result = worker._run_query_batch(["SELECT 1"])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["completed"], 0)
+        self.assertEqual(result["total"], 1)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

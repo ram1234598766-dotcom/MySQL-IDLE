@@ -886,10 +886,12 @@ class SQLWorkspaceWindow:
         self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self._refresh_controls())
         self.notebook.bind("<Button-3>", self._show_tab_context_menu)
         self.status = tk.StringVar(value="SQL tabs remain in memory until you explicitly save a .sql file.")
+        self.execution_status = tk.StringVar(value="Execution: idle")
         self.editor_stats = tk.StringVar(value="Ln 1, Col 1 · 1 line · 0 chars")
         status_bar = ttk.Frame(shell)
         status_bar.pack(fill=tk.X, pady=(7, 0))
         ttk.Label(status_bar, textvariable=self.status, anchor="w").pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(status_bar, textvariable=self.execution_status, anchor="e", foreground="#2563EB").pack(side=tk.RIGHT, padx=(10, 12))
         ttk.Label(status_bar, textvariable=self.editor_stats, anchor="e", foreground="#64748B").pack(side=tk.RIGHT)
 
         self.new_tab()
@@ -1370,6 +1372,9 @@ class SQLWorkspaceWindow:
             "title": title or f"Query {self._tab_sequence}",
             "path": Path(path) if path else None,
             "dirty": False,
+            "execution_request_id": None,
+            "execution_state": "Idle",
+            "execution_detail": "",
         }
         editor.configure(yscrollcommand=lambda first, last, item=tab: self._on_editor_yview(item, first, last))
         gutter.bind("<Button-1>", lambda event, widget=editor: (widget.mark_set("insert", widget.index(f"@0,{event.y}")), widget.focus_set()))
@@ -1417,6 +1422,50 @@ class SQLWorkspaceWindow:
             save_all_button.configure(state=tk.NORMAL if has_changes else tk.DISABLED)
         if tab is not None:
             self._update_editor_stats(tab)
+            self._display_execution_status(tab)
+        else:
+            self.execution_status.set("Execution: idle")
+
+    def _display_execution_status(self, tab):
+        state = tab.get("execution_state", "Idle")
+        detail = tab.get("execution_detail", "")
+        label = f"Execution: {state}"
+        if detail:
+            label += f" · {detail}"
+        self.execution_status.set(label)
+
+    def update_execution_status(self, request_id, state, outcome=None):
+        """Apply a worker completion event only to the tab that submitted it."""
+        for tab in self.tabs:
+            if tab.get("execution_request_id") != request_id:
+                continue
+            tab["execution_state"] = str(state)
+            if isinstance(outcome, dict):
+                completed = max(0, int(outcome.get("completed", 0) or 0))
+                total = max(0, int(outcome.get("total", 0) or 0))
+                try:
+                    elapsed = max(0.0, float(outcome.get("elapsed", 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    elapsed = 0.0
+                tab["execution_detail"] = f"{completed}/{total} statement(s) · {elapsed:.2f}s"
+            elif state == "Queued":
+                tab["execution_detail"] = "waiting for database worker"
+            else:
+                tab["execution_detail"] = ""
+            if state in {"Completed", "Failed"}:
+                tab["execution_request_id"] = None
+            if tab is self._current_tab():
+                self._display_execution_status(tab)
+            return True
+        return False
+
+    def _track_execution_submission(self, tab, submission):
+        if isinstance(submission, str) and submission:
+            tab["execution_request_id"] = submission
+            tab["execution_state"] = "Queued"
+            tab["execution_detail"] = "waiting for database worker"
+            if tab is self._current_tab():
+                self._display_execution_status(tab)
 
     def duplicate_current_tab(self):
         return self.duplicate_tab(self._current_tab())
@@ -1790,6 +1839,7 @@ class SQLWorkspaceWindow:
             return
         submitted = self.run_sql(sql, tab["title"])
         if submitted:
+            self._track_execution_submission(tab, submitted)
             self.status.set(f"Submitted SQL from {tab['title']} to the guarded database worker.")
         else:
             self.status.set("SQL was not submitted. Check the MySQL IDLE shell for the connection or policy message.")
@@ -1818,6 +1868,7 @@ class SQLWorkspaceWindow:
             return False
         submitted = self.run_sql(statement, f"{tab['title']} (statement)")
         if submitted:
+            self._track_execution_submission(tab, submitted)
             self.status.set(
                 f"Submitted the statement at the caret in {tab['title']} to the guarded database worker."
             )
@@ -1853,6 +1904,7 @@ class SQLWorkspaceWindow:
 
         submitted = self.run_sql(selected_sql, f"{tab['title']} (selection)")
         if submitted:
+            self._track_execution_submission(tab, submitted)
             self.status.set(
                 f"Submitted selected SQL from {tab['title']} to the guarded database worker."
             )

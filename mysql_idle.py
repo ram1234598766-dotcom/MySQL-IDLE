@@ -1707,7 +1707,27 @@ class DatabaseWorker(threading.Thread):
                 elif kind == "disconnect":
                     self._disconnect()
                 elif kind == "query":
-                    self._run_query_batch(**payload)
+                    workspace_request_id = payload.get("workspace_request_id") if isinstance(payload, dict) else None
+                    query_payload = dict(payload or {})
+                    query_payload.pop("workspace_request_id", None)
+                    if workspace_request_id:
+                        self.emit("workspace_query_started", workspace_request_id)
+                    try:
+                        outcome = self._run_query_batch(**query_payload)
+                    except Exception:
+                        if workspace_request_id:
+                            self.emit("workspace_query_done", workspace_request_id, {
+                                "success": False, "completed": 0,
+                                "total": len(query_payload.get("statements", [])),
+                                "elapsed": 0.0,
+                            })
+                        raise
+                    if workspace_request_id:
+                        self.emit("workspace_query_done", workspace_request_id, outcome or {
+                            "success": False, "completed": 0,
+                            "total": len(query_payload.get("statements", [])),
+                            "elapsed": 0.0,
+                        })
                 elif kind == "script":
                     self._run_script(**payload)
                 elif kind == "autocommit":
@@ -2174,11 +2194,23 @@ class DatabaseWorker(threading.Thread):
 
     def _run_query_batch(self, statements, stop_on_error=False, echo=False, script_name=None,
                          approved_statements=None):
+        started = time.perf_counter()
+        completed = 0
+        total = len(statements)
+
+        def summary(success):
+            return {
+                "success": bool(success),
+                "completed": completed,
+                "total": total,
+                "elapsed": max(0.0, time.perf_counter() - started),
+            }
+
         if script_name:
-            self.output(f"-- running {script_name}: {len(statements)} statement(s)\n", "info")
+            self.output(f"-- running {script_name}: {total} statement(s)\n", "info")
         if self.conn is None:
             self.output("Not connected. Use File > Connect... (Ctrl+N).\n", "error")
-            return
+            return summary(False)
 
         # Bind approvals to this queued job (not shared global state), including
         # duplicate identical statements which each require their own confirmation.
@@ -2192,7 +2224,6 @@ class DatabaseWorker(threading.Thread):
             digest = self.governor._digest(approved_stmt)
             approved_expiries.setdefault(digest, []).append(expiry)
 
-        completed = 0
         for index, stmt in enumerate(statements, start=1):
             digest = self.governor._digest(stmt)
             grants = approved_expiries.get(digest, [])
@@ -2208,21 +2239,22 @@ class DatabaseWorker(threading.Thread):
                     "error",
                 )
                 # Fail closed: a batch never continues after a policy stop.
-                return
+                return summary(False)
             if echo:
                 self.output(PS1 + stmt.rstrip().rstrip(";") + ";\n")
             ok = self._execute_statement(stmt)
             if not ok:
                 if script_name:
                     self.output(
-                        f"-- stopped at statement {index} of {len(statements)}\n", "error"
+                        f"-- stopped at statement {index} of {total}\n", "error"
                     )
                 if stop_on_error:
-                    return
+                    return summary(False)
             else:
                 completed += 1
         if script_name:
             self.output(f"-- finished: {completed} statement(s) executed\n", "ok")
+        return summary(completed == total)
 
     def _execute_statement(self, stmt):
         if self.conn is None:
@@ -2419,6 +2451,7 @@ class MySQLIDLE:
         self.current_db = None
         self.identifiers = set()      # database / table / column names for Tab completion
         self.schema_completion = {"database": None, "tables": [], "columns_by_table": {}}
+        self._workspace_execution_sequence = 0
         self.pending = ""             # unfinished multi-line statement
         self.last_result = None       # {columns, row_count, path}; result rows are spooled to disk
         self.comparison_snapshot = None  # session-only copy of one result spool
@@ -3070,6 +3103,7 @@ class MySQLIDLE:
         self.busy_count += 1
         self.hint_var.set("Working in background..." if self.busy_count == 1 else f"{self.busy_count} tasks queued")
         self.worker.submit(kind, payload)
+        return True
 
     def _poll_worker_events(self):
         if self._closing:
@@ -3133,6 +3167,22 @@ class MySQLIDLE:
                     self.show_result_comparison_report(event[1])
                 elif kind == "schema_completion":
                     self.schema_completion = event[1] if isinstance(event[1], dict) else {"database": None, "tables": [], "columns_by_table": {}}
+                elif kind == "workspace_query_started":
+                    workspace = getattr(self, "_sql_workspace", None)
+                    if workspace is not None:
+                        try:
+                            workspace.update_execution_status(event[1], "Running")
+                        except (tk.TclError, AttributeError):
+                            pass
+                elif kind == "workspace_query_done":
+                    request_id, outcome = event[1], event[2]
+                    workspace = getattr(self, "_sql_workspace", None)
+                    if workspace is not None:
+                        try:
+                            state = "Completed" if isinstance(outcome, dict) and outcome.get("success") else "Failed"
+                            workspace.update_execution_status(request_id, state, outcome)
+                        except (tk.TclError, AttributeError):
+                            pass
                 elif kind == "connection_state":
                     connected, info, current_db, identifiers = event[1:]
                     self.connected = connected
@@ -3216,7 +3266,7 @@ class MySQLIDLE:
         }
 
     def run_workspace_sql(self, source, tab_title="SQL Workspace"):
-        """Submit editor SQL through the same statement parser and policy gate as the shell."""
+        """Submit editor SQL through guarded execution and return a tracking request ID."""
         if not self.connected:
             messagebox.showinfo(
                 "Not connected",
@@ -3235,15 +3285,20 @@ class MySQLIDLE:
         )
         if approved is None:
             return False
-        self._queue_job("query", {
+        self._workspace_execution_sequence += 1
+        request_id = f"workspace-{self._workspace_execution_sequence}"
+        queued = self._queue_job("query", {
             "statements": statements,
             "stop_on_error": True,
             "echo": True,
             "script_name": f"SQL Workspace — {str(tab_title)[:80]}",
             "approved_statements": approved,
+            "workspace_request_id": request_id,
         })
-        self.hint_var.set(f"Submitted {len(statements)} statement(s) from {str(tab_title)[:48]}")
-        return True
+        if queued is False:
+            return False
+        self.hint_var.set(f"Queued {len(statements)} statement(s) from {str(tab_title)[:48]}")
+        return request_id
 
     def _handle_startup_connection_failure(self):
         """Keep startup on the compact connect dialog when a database connection fails."""
