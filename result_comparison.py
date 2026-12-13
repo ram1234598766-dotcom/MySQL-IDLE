@@ -279,8 +279,8 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
                             delta = new_count - old_count
                             added += delta
                             append_detail("Added", key_json, "", row_json, delta)
-                finally:
-                    connection.close()
+            finally:
+                connection.close()
 
         if details_handle is not None:
             details_handle.flush()
