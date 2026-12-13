@@ -3838,16 +3838,20 @@ class MySQLIDLE:
         self._pending_startup_connect_error = None
 
         try:
-            # Establish a fresh session-only key for migration/manual-connect,
-            # then replace it with the existing vault key when a vault is present.
-            self._credential_vault_key, self._credential_vault_salt = (
-                create_mysql_credentials_key(master_password)
-            )
+            # Derive a fresh session key only for first-time enrollment. Existing
+            # vaults return their already-derived key after authenticated decryption.
             saved_credentials = load_encrypted_mysql_credentials(
                 MYSQL_CREDENTIALS_PATH, master_password
             )
+            if saved_credentials is None:
+                self._credential_vault_key, self._credential_vault_salt = (
+                    create_mysql_credentials_key(master_password)
+                )
         except (OSError, ValueError) as exc:
             logging.exception("Could not unlock the saved MySQL credential vault")
+            self._credential_vault_key, self._credential_vault_salt = (
+                create_mysql_credentials_key(master_password)
+            )
             self.root.deiconify()
             self.root.lift()
             self.update_status()
