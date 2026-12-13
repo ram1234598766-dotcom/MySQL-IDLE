@@ -333,6 +333,54 @@ class RuntimeBootstrapTests(unittest.TestCase):
                         handler.close()
 
 
+class JSONResultExportTests(unittest.TestCase):
+    def test_exports_all_rows_with_unique_keys_and_unicode(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_json_export_") as tmp:
+            root = Path(tmp)
+            source = root / "spool.csv"
+            destination = root / "result.json"
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["duplicate", "duplicate", ""])
+                writer.writerow(["1", "東京", "a,b"])
+                writer.writerow(["2", "second", "line\\nbreak"])
+            previous_limit = csv.field_size_limit()
+            exported = mysql_idle.export_csv_result_to_json(
+                source, destination, ["id", "ID", None]
+            )
+            self.assertEqual(exported, destination)
+            self.assertEqual(csv.field_size_limit(), previous_limit)
+            with destination.open("r", encoding="utf-8") as handle:
+                records = json.load(handle)
+            self.assertEqual(records, [
+                {"id": "1", "ID_2": "東京", "column_3": "a,b"},
+                {"id": "2", "ID_2": "second", "column_3": "line\\nbreak"},
+            ])
+            self.assertTrue(source.is_file(), "the source spool must remain untouched")
+
+    def test_refuses_to_replace_the_source_spool(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_json_same_path_") as tmp:
+            source = Path(tmp) / "spool.csv"
+            source.write_text("id\\n1\\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                mysql_idle.export_csv_result_to_json(source, source, ["id"])
+            self.assertEqual(source.read_text(encoding="utf-8"), "id\\n1\\n")
+
+    def test_export_is_atomic_and_cleans_temporary_file_on_failure(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_json_failure_") as tmp:
+            root = Path(tmp)
+            source = root / "spool.csv"
+            destination = root / "result.json"
+            source.write_text("id\\n1\\n", encoding="utf-8")
+            destination.write_text("previous-result", encoding="utf-8")
+            with patch.object(mysql_idle.os, "replace", side_effect=OSError("simulated replace failure")):
+                with self.assertRaises(OSError):
+                    mysql_idle.export_csv_result_to_json(source, destination, ["id"])
+            self.assertEqual(destination.read_text(encoding="utf-8"), "previous-result")
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["result.json", "spool.csv"])
+
+
+
 class ResultStreamingTests(unittest.TestCase):
     def test_result_is_spooled_and_preview_is_bounded(self):
         events = __import__("queue").Queue()
