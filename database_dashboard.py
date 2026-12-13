@@ -278,7 +278,7 @@ def dashboard_summary_text(snapshot):
         f"Tables: {summary['tables']} · Views: {summary['views']} · Estimated rows: {summary['estimated_rows']}",
         f"Storage: {format_bytes(summary['data_bytes'])} data + {format_bytes(summary['index_bytes'])} indexes",
         f"Uptime: {format_uptime(status['uptime_seconds'])} · Connections: {status['threads_connected']}/{server['max_connections']}",
-        f"Questions since startup: {status['questions']} · Slow queries: {status['slow_queries']}",
+        f"Questions since startup: {status['questions']:,} · Slow queries: {status['slow_queries']:,}",
         f"Captured: {data['captured_at']}",
         "Table row counts and size estimates are read from information_schema; server counters are cumulative since startup.",
     ))
