@@ -1,4 +1,4 @@
-# MySQL IDLE 3.4
+# MySQL IDLE 3.5
 
 **An advanced desktop SQL workspace for MySQL and MariaDB, with an optional authenticated Android companion.**
 
@@ -35,7 +35,7 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 
 ## Features
 
-This release adds a bounded Schema Explorer and read-only query-plan diagnostics to both Windows and the paired Android workspace. EXPLAIN is restricted to a single SELECT/SELECT-based CTE and rejects mutation, locking, multi-statement, and SELECT INTO forms.
+This release adds desktop logical database backup export, read-only schema comparison with additive migration preview, and a bounded Schema Explorer. Query-plan diagnostics remain available to Windows and the paired Android workspace. EXPLAIN is restricted to a single SELECT/SELECT-based CTE and rejects mutation, locking, multi-statement, and SELECT INTO forms.
 
 ### Desktop SQL workspace
 
@@ -47,6 +47,9 @@ This release adds a bounded Schema Explorer and read-only query-plan diagnostics
 - Format the editable SQL input with **Ctrl+Shift+F**; keyword casing and clause layout are normalized while string literals, quoted identifiers, and comments are preserved.
 - Inspect estimated execution plans for a single read-only `SELECT` with **Database → Explain Current SELECT** or **Ctrl+Shift+E**. The app reports table access paths, chosen/candidate indexes, estimated rows, full scans, filesort, and temporary-table signals without executing the query.
 - Explore the active database's tables, columns, engines, approximate row counts, and indexes in a searchable **Database → Schema Explorer** window. Double-click a table to describe it, or preview up to 100 rows.
+- Back up the current database with **Database → Back Up Current Database**. The logical SQL export streams table data to a temporary file, then atomically saves the completed backup. It includes base-table DDL, rows, and views, is limited to 5,000 objects and 2 GiB, and generates no `DROP` statements.
+- Compare the active source database with another database using **Database → Compare with Another Database**. The comparison reads metadata only and reports base-table/column differences. Save an additive migration preview that creates missing tables and adds only columns that can be represented safely.
+- The migration preview is never executed automatically and never generates `DROP` or `MODIFY COLUMN` statements. Keyed columns, unsupported generated defaults, and unsafe `NOT NULL` additions are left for manual review.
 - Run individual statements, multi-statement input, or a `.sql` script.
 - Inspect results in the shell or in a sortable result grid, and export full result sets to CSV.
 - Stream query results in batches to temporary CSV files so large result sets do not all need to stay in memory.
@@ -83,7 +86,7 @@ These controls reduce risk but do not replace least-privilege database accounts,
 
 ## Latest downloads
 
-Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.4 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
+Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.5 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
 
 | Package | Asset filename | Intended use |
 | --- | --- | --- |
@@ -362,6 +365,7 @@ This directory contains app settings, the master-password verifier and diagnosti
 - `settings.json` — connection preferences, up to 20 connection profiles (without passwords), and explicitly saved SQL bookmarks. Bookmarks are plain text; do not store secrets. The MySQL password is removed before settings are written.
 - `master_password.json` — the master-password verifier, not the master password in plaintext.
 - SQL Workspace tabs are held in memory until you explicitly save them as `.sql` files. They are not silently persisted in settings.
+- Database backup and migration `.sql` files are saved only to the location you choose. They are plain text and are not encrypted or copied into application settings.
 - `logs\` — diagnostic logs.
 - Temporary query-result CSV files are stored for result processing and are normally cleaned up when the session/app closes.
 
@@ -478,6 +482,8 @@ Use **Help → Check Environment** to inspect runtime and diagnostic paths. Revi
 MySQL-IDLE/
 ├── mysql_idle.py                 # Desktop SQL shell and GUI
 ├── mobile_companion.py           # HTTPS service hosted by the desktop
+├── database_backup.py             # Bounded, atomic logical SQL backup exporter
+├── database_tools.py              # Read-only schema comparison and additive migration generator
 ├── feature_governor.py           # SQL risk policy and audit events
 ├── password_auth.py              # Master-password verifier/authentication
 ├── requirements.txt              # Python runtime dependencies
@@ -489,6 +495,8 @@ MySQL-IDLE/
 ├── test_feature_governor.py      # Policy engine tests
 ├── test_password_auth.py         # Password authentication tests
 ├── test_packaging_branding.py    # Packaging/branding tests
+├── test_database_backup.py       # Logical backup escaping/limits/atomicity tests
+├── test_database_tools.py        # Schema comparison and additive migration tests
 ├── build_windows.ps1             # Windows packaging script
 ├── mysql_idle.spec               # PyInstaller folder build
 ├── mysql_idle_portable.spec      # PyInstaller one-file build
@@ -503,7 +511,10 @@ MySQL-IDLE/
 - Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
 - Estimated row counts and optimizer access paths are estimates, not measured execution timings or guaranteed performance outcomes. Review plans against representative data before changing indexes.
 
-- MySQL IDLE is a SQL client, not a MySQL/MariaDB server or a database backup/restore system.
+- The logical backup is a plain-text export, not an encrypted or point-in-time database snapshot. For the most consistent export, run it while writes to the database are paused. It includes base-table definitions/data and views, but not triggers, stored routines, scheduled events, users, or grants.
+- Backup export is limited to 5,000 database objects and 2 GiB per file. An over-limit or failed export is discarded without replacing an existing destination file.
+- MySQL IDLE 3.5 does not include an in-app restore wizard. Use a trusted MySQL/MariaDB administration tool to restore a backup into an empty database; protect the SQL file as sensitive data.
+- Schema comparison covers base tables and column metadata on the connected MySQL server. It does not yet compare views, indexes, foreign keys, triggers, routines, or events. Migration generation is intentionally additive-only and leaves unsupported changes for manual review.
 - SQL is executed using the connected database account's server-side privileges.
 - The desktop TLS compatibility default does not verify server identity unless certificate verification is enabled.
 - The Feature Governance classifier is conservative and lexical, not a complete SQL parser.

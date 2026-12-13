@@ -359,6 +359,31 @@ class PackagingBrandingTests(unittest.TestCase):
             spec = (ROOT / filename).read_text(encoding="utf-8")
             self.assertIn("'sql_workspace'", spec)
 
+    def test_database_backup_and_schema_tools_are_packaged_and_guarded(self):
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        backup = (ROOT / "database_backup.py").read_text(encoding="utf-8")
+        tools = (ROOT / "database_tools.py").read_text(encoding="utf-8")
+        metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+        self.assertIn("from database_backup import write_database_backup", desktop)
+        self.assertIn("def backup_current_database(self):", desktop)
+        self.assertIn("def compare_schema_with_database(self):", desktop)
+        self.assertIn("def show_schema_compare_report(self, report):", desktop)
+        self.assertIn('elif kind == "backup":', desktop)
+        self.assertIn('elif kind == "schema_compare":', desktop)
+        self.assertIn("data_cursor_class=pymysql.cursors.SSCursor", desktop)
+        self.assertIn("MAX_BACKUP_BYTES = 2 * 1024 * 1024 * 1024", backup)
+        self.assertIn("os.replace(temporary, target)", backup)
+        self.assertIn("def build_schema_comparison(", tools)
+        self.assertIn("def render_add_column_definition(", tools)
+        self.assertIn("No DROP TABLE, DROP COLUMN or MODIFY COLUMN statements are generated.", tools)
+        self.assertIn('"database_backup"', metadata)
+        self.assertIn('"database_tools"', metadata)
+        for filename in ("mysql_idle.spec", "mysql_idle_portable.spec"):
+            spec = (ROOT / filename).read_text(encoding="utf-8")
+            self.assertIn("'database_backup'", spec)
+            self.assertIn("'database_tools'", spec)
+
     def test_release_version_metadata_is_consistent(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
         metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -366,14 +391,14 @@ class PackagingBrandingTests(unittest.TestCase):
         installer = (ROOT / "MySQLIDLE.iss").read_text(encoding="utf-8")
         android = (ROOT / "android-app" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "build-exe-apk.yml").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "3.4"', desktop)
-        self.assertIn('version = "3.4.0"', metadata)
-        self.assertIn('# MySQL IDLE 3.4', readme)
-        self.assertIn('MySQL IDLE 3.4 Build N', readme)
-        self.assertIn('#define MyAppVersion "3.4.0"', installer)
-        self.assertIn('versionName = ciBuildNumber?.let { "3.4.0+$it" } ?: "3.4.0"', android)
-        self.assertIn("v3.4.0-build.{0}", workflow)
-        self.assertIn("MySQL IDLE 3.4 Build", workflow)
+        self.assertIn('APP_VERSION = "3.5"', desktop)
+        self.assertIn('version = "3.5.0"', metadata)
+        self.assertIn('# MySQL IDLE 3.5', readme)
+        self.assertIn('MySQL IDLE 3.5 Build N', readme)
+        self.assertIn('#define MyAppVersion "3.5.0"', installer)
+        self.assertIn('versionName = ciBuildNumber?.let { "3.5.0+$it" } ?: "3.5.0"', android)
+        self.assertIn("v3.5.0-build.{0}", workflow)
+        self.assertIn("MySQL IDLE 3.5 Build", workflow)
 
 
 if __name__ == "__main__":

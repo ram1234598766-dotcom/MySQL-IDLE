@@ -55,6 +55,11 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sql_formatter import format_sql
 from sql_workspace import SQLWorkspaceWindow, sanitize_sql_bookmarks
+from database_backup import write_database_backup
+from database_tools import (
+    MAX_COMPARE_TABLES, MAX_COMPARE_COLUMNS, SchemaComparisonError,
+    build_schema_comparison, quote_identifier as quote_schema_identifier,
+)
 from query_intelligence import (
     MAX_SCHEMA_TABLES, MAX_SCHEMA_COLUMNS, MAX_SCHEMA_INDEX_ROWS,
     QueryIntelligenceError, build_explain_sql, build_schema_snapshot,
@@ -77,7 +82,7 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
     PYMYSQL_IMPORT_ERROR = _pymysql_exc
 
 APP_NAME = "MySQL IDLE"
-APP_VERSION = "3.4"
+APP_VERSION = "3.5"
 
 
 def _resource_path(relative_path):
@@ -1174,6 +1179,10 @@ class DatabaseWorker(threading.Thread):
                     self._explain_query(payload)
                 elif kind == "schema":
                     self._load_schema_snapshot()
+                elif kind == "backup":
+                    self._backup_database(payload)
+                elif kind == "schema_compare":
+                    self._compare_schemas(payload)
             except Exception as exc:
                 logging.exception("Database worker operation %s failed", kind)
                 self.output(fmt_error(exc) + "\n", "error")
@@ -1387,6 +1396,115 @@ class DatabaseWorker(threading.Thread):
             indexes = cur.fetchall()
         snapshot = build_schema_snapshot(database, tables, columns, indexes)
         self.emit("schema_result", snapshot)
+
+    def _backup_database(self, payload):
+        """Export a logical backup on the serialized database worker thread."""
+        if self.conn is None:
+            raise RuntimeError("Not connected. Connect to MySQL before creating a backup.")
+        database = str((payload or {}).get("database") or "")
+        destination = str((payload or {}).get("path") or "")
+        if not database or not destination:
+            raise ValueError("A database and backup destination are required.")
+        self.output(f"Starting logical backup of {database!r}...\n", "info")
+        result = write_database_backup(
+            self.conn,
+            database,
+            destination,
+            data_cursor_class=pymysql.cursors.SSCursor,
+            progress=lambda update: self.emit("backup_progress", update),
+        )
+        self.emit("backup_result", result)
+        self.output(
+            f"Backup complete: {result['tables']} table(s), {result['views']} view(s), "
+            f"{result['rows']:,} row(s), {result['bytes']:,} bytes.\n",
+            "ok",
+        )
+
+    def _read_schema_compare_metadata(self, database):
+        """Read a bounded BASE TABLE + COLUMN metadata snapshot, with no DDL/DML."""
+        database_sql = quote_schema_identifier(str(database or ""))
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
+                (database,),
+            )
+            if not cur.fetchone():
+                raise SchemaComparisonError(
+                    f"Database {database!r} does not exist or is not visible to this MySQL account."
+                )
+            cur.execute(
+                "SELECT TABLE_NAME FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA=%s AND TABLE_TYPE='BASE TABLE' "
+                "ORDER BY TABLE_NAME LIMIT %s",
+                (database, MAX_COMPARE_TABLES + 1),
+            )
+            table_rows = cur.fetchall()
+            if len(table_rows) > MAX_COMPARE_TABLES:
+                raise SchemaComparisonError(
+                    f"Database {database!r} exceeds the {MAX_COMPARE_TABLES:,}-table comparison limit."
+                )
+            tables = [str(row[0]) for row in table_rows]
+            cur.execute(
+                "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, "
+                "EXTRA, COLUMN_KEY, CHARACTER_SET_NAME, COLLATION_NAME, GENERATION_EXPRESSION, COLUMN_COMMENT "
+                "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s "
+                "ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT %s",
+                (database, MAX_COMPARE_COLUMNS + 1),
+            )
+            column_rows = cur.fetchall()
+        if len(column_rows) > MAX_COMPARE_COLUMNS:
+            raise SchemaComparisonError(
+                f"Database {database!r} exceeds the {MAX_COMPARE_COLUMNS:,}-column comparison limit."
+            )
+        columns = {}
+        for row in column_rows:
+            table = str(row[0])
+            columns.setdefault(table, []).append({
+                "name": str(row[1]),
+                "column_type": str(row[2] or ""),
+                "nullable": str(row[3] or ""),
+                "default": row[4],
+                "extra": str(row[5] or ""),
+                "key": str(row[6] or ""),
+                "character_set": row[7],
+                "collation": row[8],
+                "generation_expression": row[9],
+                "comment": row[10],
+            })
+        return {"tables": tables, "columns": columns, "database_sql": database_sql}
+
+    def _compare_schemas(self, payload):
+        """Read two schemas on the active connection and emit an additive SQL preview."""
+        if self.conn is None:
+            raise RuntimeError("Not connected. Connect to MySQL before comparing schemas.")
+        source_database = str((payload or {}).get("source_database") or "")
+        target_database = str((payload or {}).get("target_database") or "")
+        if not source_database or not target_database:
+            raise ValueError("Both source and target database names are required.")
+        if source_database.casefold() == target_database.casefold():
+            raise SchemaComparisonError("Choose two different database names to compare.")
+        source = self._read_schema_compare_metadata(source_database)
+        target = self._read_schema_compare_metadata(target_database)
+        source_only = sorted(set(source["tables"]) - set(target["tables"]))
+        create_statements = {}
+        with self.conn.cursor() as cur:
+            for table in source_only:
+                cur.execute(
+                    f"SHOW CREATE TABLE {source['database_sql']}.{quote_schema_identifier(table)}"
+                )
+                row = cur.fetchone()
+                if row and len(row) > 1 and isinstance(row[1], str):
+                    create_statements[table] = row[1]
+        result = build_schema_comparison(
+            source_database,
+            target_database,
+            source_tables=source["tables"],
+            target_tables=target["tables"],
+            source_columns=source["columns"],
+            target_columns=target["columns"],
+            source_create_statements=create_statements,
+        )
+        self.emit("schema_compare_result", result)
 
     def _run_query_batch(self, statements, stop_on_error=False, echo=False, script_name=None,
                          approved_statements=None):
@@ -1702,6 +1820,10 @@ class MySQLIDLE:
         db_m.add_command(label="Show Tables", command=lambda: self.inject("SHOW TABLES;"))
         db_m.add_command(label="Describe Table...", command=self.menu_describe_table)
         db_m.add_command(label="Schema Explorer...", command=self.show_schema_explorer)
+        db_m.add_command(label="Compare with Another Database...", command=self.compare_schema_with_database)
+        db_m.add_separator()
+        db_m.add_command(label="Back Up Current Database...", command=self.backup_current_database)
+        db_m.add_separator()
         db_m.add_command(label="Explain Current SELECT...", accelerator="Ctrl+Shift+E", command=self.explain_current_query)
         db_m.add_command(label="Show Processlist", command=lambda: self.inject("SHOW FULL PROCESSLIST;"))
         db_m.add_command(label="Server Info", command=lambda: self.inject(
@@ -2281,6 +2403,32 @@ class MySQLIDLE:
                     self.show_explain_report(analysis, elapsed, sql)
                 elif kind == "schema_result":
                     self.show_schema_window(event[1])
+                elif kind == "backup_progress":
+                    progress = event[1]
+                    phase = progress.get("phase", "backup")
+                    table = progress.get("table", "")
+                    index = progress.get("table_index", 0)
+                    total = progress.get("table_total", 0)
+                    rows = progress.get("rows_exported", 0)
+                    self.hint_var.set(
+                        f"Backup: {phase} {table} ({index}/{total}) · {rows:,} row(s)"
+                    )
+                elif kind == "backup_result":
+                    result = event[1]
+                    self.hint_var.set(
+                        f"Backup saved · {result['tables']} table(s) · {result['rows']:,} row(s)"
+                    )
+                    messagebox.showinfo(
+                        "Database backup complete",
+                        f"Saved the logical backup to:\n{result['path']}\n\n"
+                        f"Tables: {result['tables']:,}\n"
+                        f"Views: {result['views']:,}\n"
+                        f"Rows: {result['rows']:,}\n"
+                        f"File size: {result['bytes']:,} bytes",
+                        parent=self.root,
+                    )
+                elif kind == "schema_compare_result":
+                    self.show_schema_compare_report(event[1])
                 elif kind == "result":
                     columns, preview, row_count, elapsed, path = event[1:]
                     previous = self.last_result
@@ -2590,6 +2738,200 @@ class MySQLIDLE:
             except tk.TclError:
                 pass
         ttk.Button(actions, text="Copy plan JSON", command=copy_plan).pack(side=tk.LEFT)
+        ttk.Button(actions, text="Close", command=win.destroy).pack(side=tk.RIGHT)
+
+    def backup_current_database(self):
+        """Ask before exporting table data to a plain-text SQL backup file."""
+        if not self.connected:
+            messagebox.showinfo(
+                "Database backup",
+                "Connect to MySQL before creating a database backup.",
+                parent=self.root,
+            )
+            return
+        database = self.current_db
+        if not database:
+            messagebox.showinfo(
+                "Database backup",
+                "Select a database first, then create its backup.",
+                parent=self.root,
+            )
+            return
+        if not messagebox.askyesno(
+            "Back up current database?",
+            f"Create a logical SQL backup of {database!r}?\n\n"
+            "The export includes base-table definitions, table data and views. "
+            "It does not include triggers, stored routines, scheduled events or users/grants.\n\n"
+            "The SQL file is plain text and may contain private customer data. "
+            "Store it securely. The export does not change the database and generates no DROP statements. "
+            "Restore should be performed into an empty database.",
+            icon="warning",
+            parent=self.root,
+        ):
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Save MySQL database backup",
+            initialfile=f"{database}-backup.sql",
+            defaultextension=".sql",
+            filetypes=(("SQL backup", "*.sql"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+        self._queue_job("backup", {"database": database, "path": path})
+
+    def compare_schema_with_database(self):
+        """Compare the active database to another schema using metadata-only queries."""
+        if not self.connected:
+            messagebox.showinfo(
+                "Schema comparison",
+                "Connect to MySQL before comparing databases.",
+                parent=self.root,
+            )
+            return
+        if not self.current_db:
+            messagebox.showinfo(
+                "Schema comparison",
+                "Select the source database first, then start the comparison.",
+                parent=self.root,
+            )
+            return
+        target = simpledialog.askstring(
+            "Compare database schemas",
+            f"Source database: {self.current_db}\nEnter the target database name:",
+            parent=self.root,
+        )
+        if not target or not target.strip():
+            return
+        target = target.strip()
+        if target.casefold() == self.current_db.casefold():
+            messagebox.showwarning(
+                "Schema comparison",
+                "Choose a target database different from the source database.",
+                parent=self.root,
+            )
+            return
+        try:
+            quote_schema_identifier(target)
+        except SchemaComparisonError as exc:
+            messagebox.showwarning("Schema comparison", str(exc), parent=self.root)
+            return
+        self._queue_job(
+            "schema_compare",
+            {"source_database": self.current_db, "target_database": target},
+        )
+
+    def show_schema_compare_report(self, report):
+        """Display the read-only comparison and a saveable additive migration preview."""
+        win = tk.Toplevel(self.root)
+        source = report.get("source_database", "")
+        target = report.get("target_database", "")
+        win.title(f"Schema comparison — {source} → {target}")
+        win.geometry("1120x760")
+        win.minsize(820, 560)
+        outer = ttk.Frame(win, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+        summary = report.get("summary", {})
+        counts = summary.get("counts", {})
+        summary_text = (
+            f"{source} → {target} · {summary.get('common_tables', 0)} common table(s) · "
+            f"{summary.get('generated_statements', 0)} additive statement(s) · "
+            f"{summary.get('change_count', 0)} difference(s)"
+        )
+        ttk.Label(outer, text=summary_text, font=("Segoe UI", 10, "bold")).pack(
+            anchor="w", pady=(0, 8)
+        )
+        ttk.Label(
+            outer,
+            text=(
+                "Read-only comparison. The migration preview only creates missing tables "
+                "and adds missing columns. It does not drop or modify existing objects, "
+                "and is never executed automatically."
+            ),
+            foreground="#64748B",
+            wraplength=1040,
+        ).pack(anchor="w", pady=(0, 8))
+        diff_frame = ttk.LabelFrame(outer, text="Schema differences", padding=7)
+        diff_frame.pack(fill=tk.BOTH, expand=True)
+        columns = ("kind", "table", "column", "details")
+        tree = ttk.Treeview(diff_frame, columns=columns, show="headings", height=11)
+        for col, title, width in (
+            ("kind", "Difference", 190),
+            ("table", "Table", 160),
+            ("column", "Column", 150),
+            ("details", "Details", 560),
+        ):
+            tree.heading(col, text=title)
+            tree.column(col, width=width, stretch=True)
+        yscroll = ttk.Scrollbar(diff_frame, orient=tk.VERTICAL, command=tree.yview)
+        xscroll = ttk.Scrollbar(diff_frame, orient=tk.HORIZONTAL, command=tree.xview)
+        tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        xscroll.pack(side=tk.BOTTOM, fill=tk.X)
+        yscroll.pack(side=tk.RIGHT, fill=tk.Y)
+        tree.pack(fill=tk.BOTH, expand=True)
+        for item in report.get("changes", []):
+            tree.insert(
+                "", tk.END,
+                values=(
+                    item.get("kind", ""),
+                    item.get("table", ""),
+                    item.get("column", ""),
+                    item.get("details", ""),
+                ),
+            )
+
+        migration_frame = ttk.LabelFrame(outer, text="Additive migration preview — review before use", padding=7)
+        migration_frame.pack(fill=tk.BOTH, expand=True, pady=(9, 0))
+        migration_text = tk.Text(
+            migration_frame, height=12, wrap=tk.NONE,
+            font=(self.font.actual("family"), 10),
+            background="#FFFFFF", foreground="#172033",
+        )
+        migration_y = ttk.Scrollbar(migration_frame, orient=tk.VERTICAL, command=migration_text.yview)
+        migration_x = ttk.Scrollbar(migration_frame, orient=tk.HORIZONTAL, command=migration_text.xview)
+        migration_text.configure(yscrollcommand=migration_y.set, xscrollcommand=migration_x.set)
+        migration_x.pack(side=tk.BOTTOM, fill=tk.X)
+        migration_y.pack(side=tk.RIGHT, fill=tk.Y)
+        migration_text.pack(fill=tk.BOTH, expand=True)
+        migration_sql = str(report.get("migration_sql", ""))
+        migration_text.insert("1.0", migration_sql)
+        migration_text.configure(state=tk.DISABLED)
+
+        actions = ttk.Frame(outer)
+        actions.pack(fill=tk.X, pady=(8, 0))
+
+        def copy_migration():
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(migration_sql)
+                self.hint_var.set("Migration preview copied to clipboard.")
+            except tk.TclError:
+                messagebox.showwarning(
+                    "Copy migration",
+                    "The clipboard is not available.",
+                    parent=win,
+                )
+
+        def save_migration():
+            path = filedialog.asksaveasfilename(
+                parent=win,
+                title="Save additive schema migration",
+                initialfile=f"{source}-to-{target}-migration.sql",
+                defaultextension=".sql",
+                filetypes=(("SQL migration", "*.sql"), ("All files", "*.*")),
+            )
+            if not path:
+                return
+            try:
+                destination = Path(path)
+                destination.write_text(migration_sql, encoding="utf-8", newline="\n")
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Save migration", str(exc), parent=win)
+                return
+            self.hint_var.set(f"Migration preview saved to {path}")
+
+        ttk.Button(actions, text="Copy migration SQL", command=copy_migration).pack(side=tk.LEFT)
+        ttk.Button(actions, text="Save migration .sql…", command=save_migration).pack(side=tk.LEFT, padx=6)
         ttk.Button(actions, text="Close", command=win.destroy).pack(side=tk.RIGHT)
 
     def show_schema_explorer(self):

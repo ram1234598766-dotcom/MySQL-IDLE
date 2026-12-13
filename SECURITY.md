@@ -10,6 +10,9 @@
 - Desktop SQL Workspace tabs are memory-only until the user explicitly saves a `.sql` file. Workspace SQL is submitted through the same Feature Governance preflight and serialized database worker as shell statements.
 - SQL snippets are persisted only after the user explicitly saves them. They are stored as plain text in the WebView's local storage, bounded to 25 snippets and 50,000 characters per snippet; they are not encrypted, synced, or executed when loaded. Do not put credentials or tokens in saved snippets.
 - Prefer a dedicated MySQL account with only the permissions needed for the work. The application intentionally executes arbitrary SQL for authenticated sessions; pairing does not reduce database privileges.
+- Database backup files are plain-text SQL saved to a path the user explicitly chooses. They may contain every exported row and must be protected like the source database. The exporter caps a backup at 2 GiB/5,000 objects, writes via a temporary file, and replaces the destination only after a successful export. It generates no `DROP` statements and does not execute the backup.
+- Logical backup exports include base-table definitions, table data and views, but omit triggers, stored routines, scheduled events, users and grants. They are not encrypted or guaranteed to be a transaction-consistent point-in-time snapshot; pause database writes for a more consistent export. Restore in MySQL IDLE is not yet provided; restore a backup with a trusted administration tool into an empty database.
+- Schema comparison queries `information_schema` and `SHOW CREATE TABLE` only. Migration previews are local SQL files and are never run automatically. The generator emits missing-table `CREATE TABLE` and conservative missing-column `ADD COLUMN` statements only; it does not generate `DROP` or `MODIFY COLUMN` statements, and keyed or unsafe column additions are marked for manual review.
 
 ## Mobile companion network security
 
@@ -28,7 +31,7 @@
 ## Files, packaging and releases
 
 - Query results are streamed to temporary CSV files instead of being retained entirely in memory; the mobile service stops exports above its configured size limit. The application attempts to remove temporary result files when sessions close or the application stops.
-- CI tests cover SQL parsing, configuration privacy, result streaming, TLS connection-option wiring, mobile HTTPS headers, certificate fingerprints, Host/Origin validation, oversized request bodies and result-export limits.
+- CI tests cover SQL parsing, configuration privacy, result streaming, TLS connection-option wiring, mobile HTTPS headers, certificate fingerprints, Host/Origin validation, oversized request bodies and result-export limits. Backup tests cover SQL escaping, bounded exports and atomic replacement; schema-tool tests cover read-only metadata comparison and additive-only migration generation.
 - Android release APKs are signed and verified with `apksigner`. The recovery signing identity has an encrypted keystore backup artifact in GitHub Actions; download and securely retain that artifact and its password before its 90-day retention window expires. A new signing identity cannot update an app signed with a different certificate.
 - Windows executables and installers are not code-signed unless a trusted Windows code-signing certificate is configured. Unsigned binaries can trigger Windows SmartScreen warnings. A successful build or valid Android APK signature is not a guarantee that all software vulnerabilities have been eliminated.
 
