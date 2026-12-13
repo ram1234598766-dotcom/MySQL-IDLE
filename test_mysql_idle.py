@@ -343,7 +343,7 @@ class JSONResultExportTests(unittest.TestCase):
                 writer = csv.writer(handle)
                 writer.writerow(["duplicate", "duplicate", ""])
                 writer.writerow(["1", "東京", "a,b"])
-                writer.writerow(["2", "second", "line\\nbreak"])
+                writer.writerow(["2", "second", "line\nbreak"])
             previous_limit = csv.field_size_limit()
             exported = mysql_idle.export_csv_result_to_json(
                 source, destination, ["id", "ID", None]
@@ -354,24 +354,24 @@ class JSONResultExportTests(unittest.TestCase):
                 records = json.load(handle)
             self.assertEqual(records, [
                 {"id": "1", "ID_2": "東京", "column_3": "a,b"},
-                {"id": "2", "ID_2": "second", "column_3": "line\\nbreak"},
+                {"id": "2", "ID_2": "second", "column_3": "line\nbreak"},
             ])
             self.assertTrue(source.is_file(), "the source spool must remain untouched")
 
     def test_refuses_to_replace_the_source_spool(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_json_same_path_") as tmp:
             source = Path(tmp) / "spool.csv"
-            source.write_text("id\\n1\\n", encoding="utf-8")
+            source.write_text("id\n1\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 mysql_idle.export_csv_result_to_json(source, source, ["id"])
-            self.assertEqual(source.read_text(encoding="utf-8"), "id\\n1\\n")
+            self.assertEqual(source.read_text(encoding="utf-8"), "id\n1\n")
 
     def test_export_is_atomic_and_cleans_temporary_file_on_failure(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_json_failure_") as tmp:
             root = Path(tmp)
             source = root / "spool.csv"
             destination = root / "result.json"
-            source.write_text("id\\n1\\n", encoding="utf-8")
+            source.write_text("id\n1\n", encoding="utf-8")
             destination.write_text("previous-result", encoding="utf-8")
             with patch.object(mysql_idle.os, "replace", side_effect=OSError("simulated replace failure")):
                 with self.assertRaises(OSError):
