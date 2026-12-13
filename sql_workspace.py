@@ -328,6 +328,21 @@ def extract_sql_selection(source, start_offset, end_offset):
     return source[start_offset:end_offset]
 
 
+def unique_sql_tab_title(title, existing_titles):
+    """Return a readable copy title that is unique without changing source tabs."""
+    base = str(title or "Query").strip() or "Query"
+    existing = {str(item).casefold() for item in existing_titles}
+    candidate = f"{base} (copy)"
+    if candidate.casefold() not in existing:
+        return candidate
+    suffix = 2
+    while True:
+        candidate = f"{base} (copy {suffix})"
+        if candidate.casefold() not in existing:
+            return candidate
+        suffix += 1
+
+
 def sanitize_sql_bookmarks(value):
     """Return bounded, de-duplicated bookmarks containing only name and SQL text."""
     if not isinstance(value, (list, tuple)):
@@ -416,7 +431,9 @@ class SQLWorkspaceWindow:
             ("New Tab", self.new_tab, None),
             ("Open SQL…", self.open_file, None),
             ("Save", self.save_current, "save_button"),
+            ("Save All", self.save_all, "save_all_button"),
             ("Save As…", self.save_current_as, "save_as_button"),
+            ("Duplicate", self.duplicate_current_tab, "duplicate_button"),
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
             ("Run Selection", self.run_selection, "run_selection_button"),
             ("Format", self.format_current, "format_button"),
@@ -473,6 +490,7 @@ class SQLWorkspaceWindow:
         self.notebook = ttk.Notebook(shell)
         self.notebook.pack(fill=tk.BOTH, expand=True)
         self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self._refresh_controls())
+        self.notebook.bind("<Button-3>", self._show_tab_context_menu)
         self.status = tk.StringVar(value="SQL tabs remain in memory until you explicitly save a .sql file.")
         self.editor_stats = tk.StringVar(value="Ln 1, Col 1 · 1 line · 0 chars")
         status_bar = ttk.Frame(shell)
@@ -490,6 +508,8 @@ class SQLWorkspaceWindow:
         self.window.bind("<Control-n>", lambda _event: (self.new_tab(), "break")[1])
         self.window.bind("<Control-o>", lambda _event: (self.open_file(), "break")[1])
         self.window.bind("<Control-s>", lambda _event: (self.save_current(), "break")[1])
+        self.window.bind("<Control-Shift-s>", lambda _event: (self.save_all(), "break")[1])
+        self.window.bind("<Control-Shift-d>", lambda _event: (self.duplicate_current_tab(), "break")[1])
         self.window.bind("<Control-f>", lambda _event: (self.toggle_find(), "break")[1])
         self.window.bind("<F3>", lambda _event: (self.find_next(), "break")[1])
         self.window.bind("<Shift-F3>", lambda _event: (self.find_next(backwards=True), "break")[1])
@@ -498,6 +518,41 @@ class SQLWorkspaceWindow:
     def _current_tab(self):
         selected = self.notebook.select()
         return next((tab for tab in self.tabs if str(tab["frame"]) == selected), None)
+
+    def _show_tab_context_menu(self, event):
+        """Show tab lifecycle actions only when the pointer is over a notebook tab."""
+        try:
+            index = self.notebook.index(f"@{event.x},{event.y}")
+            tab = self.tabs[index]
+        except (tk.TclError, IndexError):
+            return "break"
+
+        self.notebook.select(tab["frame"])
+        self._refresh_controls()
+        menu = tk.Menu(self.window, tearoff=0)
+        menu.add_command(label="Duplicate Tab", command=lambda item=tab: self.duplicate_tab(item))
+        menu.add_command(label="Save Tab", command=lambda item=tab: self._save_tab(item))
+        menu.add_command(label="Save All Tabs", command=self.save_all)
+        menu.add_separator()
+        menu.add_command(label="Close Tab", command=lambda item=tab: self.close_tab(item))
+        menu.add_command(
+            label="Close Other Tabs",
+            command=lambda item=tab: self.close_other_tabs(item),
+            state=tk.NORMAL if len(self.tabs) > 1 else tk.DISABLED,
+        )
+        menu.add_command(
+            label="Close Tabs to the Right",
+            command=lambda item=tab: self.close_tabs_to_right(item),
+            state=tk.NORMAL if index < len(self.tabs) - 1 else tk.DISABLED,
+        )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+        return "break"
 
     def _sync_tab_caption(self, tab):
         if tab not in self.tabs:
@@ -942,12 +997,58 @@ class SQLWorkspaceWindow:
     def _refresh_controls(self):
         tab = self._current_tab()
         enabled = tab is not None
-        for widget_name in ("save", "save_as", "run", "run_selection", "format", "find", "close"):
+        for widget_name in (
+            "save", "save_as", "run", "run_selection", "format", "find", "close", "duplicate"
+        ):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
                 widget.configure(state=tk.NORMAL if enabled else tk.DISABLED)
+        save_all_button = getattr(self, "save_all_button", None)
+        if save_all_button is not None:
+            has_changes = any(item["dirty"] for item in self.tabs)
+            save_all_button.configure(state=tk.NORMAL if has_changes else tk.DISABLED)
         if tab is not None:
             self._update_editor_stats(tab)
+
+    def duplicate_current_tab(self):
+        return self.duplicate_tab(self._current_tab())
+
+    def duplicate_tab(self, tab=None):
+        """Create an independent unsaved copy without inheriting the original file path."""
+        tab = tab or self._current_tab()
+        if not tab or tab not in self.tabs:
+            return None
+        source = tab["editor"]
+        content = source.get("1.0", "end-1c")
+        title = unique_sql_tab_title(tab["title"], (item["title"] for item in self.tabs))
+        duplicated = self.new_tab(content=content, title=title, path=None)
+        duplicated["dirty"] = True
+        self._sync_tab_caption(duplicated)
+        try:
+            duplicated["editor"].mark_set("insert", source.index("insert"))
+        except tk.TclError:
+            pass
+        self.status.set(f"Duplicated {tab['title']} into an independent unsaved tab.")
+        self._refresh_controls()
+        return duplicated
+
+    def save_all(self):
+        """Save every modified tab, stopping safely if a save is cancelled or fails."""
+        changed = [tab for tab in self.tabs if tab["dirty"]]
+        if not changed:
+            self.status.set("All SQL tabs are already saved.")
+            self._refresh_controls()
+            return True
+        saved = 0
+        for tab in changed:
+            if not self._save_tab(tab):
+                self.status.set(f"Save All stopped after saving {saved} of {len(changed)} modified tab(s).")
+                self._refresh_controls()
+                return False
+            saved += 1
+        self.status.set(f"Saved {saved} modified SQL tab(s).")
+        self._refresh_controls()
+        return True
 
     def _button(self, parent, label, command):
         button = ttk.Button(parent, text=label, command=command)
@@ -1171,55 +1272,97 @@ class SQLWorkspaceWindow:
         self.bookmark_select.set("")
         self.status.set("SQL bookmark deleted.")
 
-    def close_current_tab(self):
-        tab = self._current_tab()
-        if not tab:
-            return
-        if tab["dirty"]:
+    def _prepare_tabs_for_close(self, tabs, prompt_suffix="before closing?"):
+        """Resolve every dirty tab before any target tab is destroyed."""
+        for tab in tabs:
+            if tab not in self.tabs or not tab["dirty"]:
+                continue
             choice = messagebox.askyesnocancel(
                 "Unsaved SQL changes",
-                f"Save changes to '{tab['title']}' before closing?",
+                f"Save changes to '{tab['title']}' {prompt_suffix}",
                 parent=self.window,
             )
             if choice is None:
-                return
+                return False
             if choice and not self._save_tab(tab):
-                return
+                return False
+        return True
+
+    def _dispose_tab(self, tab):
+        """Cancel editor callbacks and remove a tab after its save decision is resolved."""
         pending = tab.get("highlight_after_id")
         if pending:
             try:
                 self.window.after_cancel(pending)
             except tk.TclError:
                 pass
-        self.notebook.forget(tab["frame"])
-        self.tabs.remove(tab)
-        tab["frame"].destroy()
+        try:
+            self.notebook.forget(tab["frame"])
+        except tk.TclError:
+            pass
+        if tab in self.tabs:
+            self.tabs.remove(tab)
+        try:
+            tab["frame"].destroy()
+        except tk.TclError:
+            pass
+
+    def close_tab(self, tab=None):
+        tab = tab or self._current_tab()
+        if not tab or tab not in self.tabs:
+            return False
+        if not self._prepare_tabs_for_close([tab], "before closing?"):
+            return False
+        self._dispose_tab(tab)
         if not self.tabs:
             self.new_tab()
         else:
             self._refresh_controls()
+        return True
+
+    def close_current_tab(self):
+        return self.close_tab(self._current_tab())
+
+    def close_other_tabs(self, keep_tab=None):
+        keep_tab = keep_tab or self._current_tab()
+        if not keep_tab or keep_tab not in self.tabs:
+            return False
+        targets = [tab for tab in self.tabs if tab is not keep_tab]
+        if not targets:
+            self.status.set("There are no other SQL tabs to close.")
+            return True
+        if not self._prepare_tabs_for_close(targets, "before closing other tabs?"):
+            return False
+        for tab in targets:
+            self._dispose_tab(tab)
+        self.notebook.select(keep_tab["frame"])
+        self.status.set(f"Closed {len(targets)} other SQL tab(s).")
+        self._refresh_controls()
+        return True
+
+    def close_tabs_to_right(self, anchor_tab=None):
+        anchor_tab = anchor_tab or self._current_tab()
+        if not anchor_tab or anchor_tab not in self.tabs:
+            return False
+        anchor_index = self.tabs.index(anchor_tab)
+        targets = self.tabs[anchor_index + 1:]
+        if not targets:
+            self.status.set("There are no SQL tabs to the right.")
+            return True
+        if not self._prepare_tabs_for_close(targets, "before closing tabs to the right?"):
+            return False
+        for tab in targets:
+            self._dispose_tab(tab)
+        self.notebook.select(anchor_tab["frame"])
+        self.status.set(f"Closed {len(targets)} SQL tab(s) to the right.")
+        self._refresh_controls()
+        return True
 
     def close_window(self):
-        while self.tabs:
-            tab = self._current_tab() or self.tabs[-1]
-            pending = tab.get("highlight_after_id")
-            if pending:
-                try:
-                    self.window.after_cancel(pending)
-                except tk.TclError:
-                    pass
-            if tab["dirty"]:
-                choice = messagebox.askyesnocancel(
-                    "Unsaved SQL changes",
-                    f"Save changes to '{tab['title']}' before closing the SQL workspace?",
-                    parent=self.window,
-                )
-                if choice is None:
-                    return False
-                if choice and not self._save_tab(tab):
-                    return False
-            self.notebook.forget(tab["frame"])
-            self.tabs.remove(tab)
-            tab["frame"].destroy()
+        tabs_to_close = list(self.tabs)
+        if not self._prepare_tabs_for_close(tabs_to_close, "before closing the SQL workspace?"):
+            return False
+        for tab in tabs_to_close:
+            self._dispose_tab(tab)
         self.window.destroy()
         return True

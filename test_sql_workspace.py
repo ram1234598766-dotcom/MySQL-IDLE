@@ -6,6 +6,7 @@ from sql_workspace import (
     MAX_SQL_BOOKMARK_CHARS,
     delete_sql_bookmark,
     extract_sql_selection,
+    unique_sql_tab_title,
     sanitize_sql_bookmarks,
     sql_highlight_spans,
     upsert_sql_bookmark,
@@ -14,6 +15,22 @@ from sql_workspace import (
     sql_indent_for_newline,
     find_matching_delimiter,
 )
+
+
+class SQLTabTitleTests(unittest.TestCase):
+    def test_copy_title_is_unique_case_insensitively(self):
+        self.assertEqual(unique_sql_tab_title("report.sql", ["report.sql"]), "report.sql (copy)")
+        self.assertEqual(
+            unique_sql_tab_title("report.sql", ["report.sql", "REPORT.SQL (COPY)"]),
+            "report.sql (copy 2)",
+        )
+
+    def test_copy_title_handles_empty_and_repeated_titles(self):
+        self.assertEqual(unique_sql_tab_title("", []), "Query (copy)")
+        self.assertEqual(
+            unique_sql_tab_title("Query", ["Query (copy)", "Query (copy 2)"]),
+            "Query (copy 3)",
+        )
 
 
 class SQLSelectionTests(unittest.TestCase):
