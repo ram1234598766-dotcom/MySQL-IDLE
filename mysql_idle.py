@@ -344,6 +344,75 @@ def quote_ident(name):
     return ".".join("`" + p.replace("`", "``") + "`" for p in parts if p)
 
 
+def _unique_json_column_names(columns):
+    """Return stable, case-insensitively unique JSON object keys for result columns."""
+    names = []
+    used = set()
+    for index, column in enumerate(columns, 1):
+        base = str(column) if column is not None else ""
+        base = base or f"column_{index}"
+        candidate = base
+        suffix = 2
+        while candidate.casefold() in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.add(candidate.casefold())
+        names.append(candidate)
+    return names
+
+
+def export_csv_result_to_json(source_path, destination_path, columns):
+    """Atomically convert a complete CSV-spooled result into a JSON array.
+
+    Spool values are serialized as strings (NULL is represented by an empty
+    string in the existing CSV format). The source spool is never modified.
+    """
+    source = os.path.abspath(os.fspath(source_path))
+    destination = Path(destination_path)
+    if source == os.path.abspath(os.fspath(destination)):
+        raise ValueError("The JSON destination must be different from the temporary result file.")
+    keys = _unique_json_column_names(columns)
+    temp_path = None
+    previous_field_limit = csv.field_size_limit()
+    try:
+        try:
+            csv.field_size_limit(2**31 - 1)
+        except OverflowError:
+            csv.field_size_limit(2**30)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\\n",
+            prefix=f".{destination.name}.", suffix=".tmp",
+            dir=str(destination.parent), delete=False,
+        ) as output:
+            temp_path = output.name
+            output.write("[\\n")
+            with open(source, "r", newline="", encoding="utf-8-sig") as input_file:
+                reader = csv.reader(input_file)
+                next(reader, None)
+                first = True
+                for row in reader:
+                    values = row[:len(keys)]
+                    if len(values) < len(keys):
+                        values.extend([""] * (len(keys) - len(values)))
+                    if not first:
+                        output.write(",\\n")
+                    json.dump(dict(zip(keys, values)), output, ensure_ascii=False)
+                    first = False
+            output.write("\\n]\\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temp_path, destination)
+        temp_path = None
+        return destination
+    finally:
+        csv.field_size_limit(previous_field_limit)
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
 def fmt_error(exc):
     if len(exc.args) >= 2 and isinstance(exc.args[0], int):
         return f"ERROR {exc.args[0]}: {exc.args[1]}"
@@ -1879,6 +1948,7 @@ class MySQLIDLE:
         file_m.add_command(label="Cancel Running Query", accelerator="Ctrl+Break", command=self.cancel_query)
         file_m.add_command(label="Save Shell Log...", accelerator="Ctrl+S", command=self.save_log)
         file_m.add_command(label="Save Last Result as CSV...", command=self.save_csv)
+        file_m.add_command(label="Save Last Result as JSON...", command=self.save_json)
         file_m.add_separator()
         file_m.add_command(label="Exit", accelerator="Ctrl+Q", command=self.on_close)
         bar.add_cascade(label="File", menu=file_m)
@@ -3626,6 +3696,28 @@ class MySQLIDLE:
             f"Saved {result['row_count']} row(s) to {path}\n", "ok"
         ))
 
+
+    def save_json(self):
+        """Export every row in the last result spool as a JSON array of objects."""
+        if not self.last_result:
+            self.with_output(lambda: self.write("No result to save yet - run a SELECT first.\\n", "info"))
+            return
+        result = dict(self.last_result)
+        path = filedialog.asksaveasfilename(
+            title="Save Last Result as JSON", parent=self.root, defaultextension=".json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            export_csv_result_to_json(result["path"], path, result["columns"])
+        except (OSError, csv.Error, ValueError, TypeError) as exc:
+            messagebox.showerror("Cannot save JSON", str(exc), parent=self.root)
+            return
+        self.with_output(lambda: self.write(
+            f"Saved {result['row_count']} row(s) to {path} as JSON\\n", "ok"
+        ))
+
     # ------------------------------------------------------------ grid window --
 
     def show_grid(self):
@@ -3672,6 +3764,7 @@ class MySQLIDLE:
         filter_entry = ttk.Entry(toolbar, textvariable=filter_var, width=38)
         filter_entry.pack(side=tk.LEFT, padx=(0, 6))
         ids = [f"c{i}" for i in range(len(columns))]
+        visibility = {cid: tk.BooleanVar(value=True) for cid in ids}
         tree_frame = ttk.Frame(outer)
         tree_frame.pack(fill=tk.BOTH, expand=True)
         tree = ttk.Treeview(tree_frame, columns=ids, show="headings")
@@ -3705,6 +3798,23 @@ class MySQLIDLE:
         for cid, name in zip(ids, columns):
             tree.heading(cid, text=str(name), command=lambda c=cid: sort_by(c))
             tree.column(cid, width=max(90, min(320, 10 * len(str(name)) + 40)), anchor="w", stretch=False)
+
+        def apply_column_visibility():
+            visible = [cid for cid in ids if visibility[cid].get()]
+            # A usable grid always keeps at least one column visible.
+            if ids and not visible:
+                visibility[ids[0]].set(True)
+                visible = [ids[0]]
+            tree.configure(displaycolumns=visible)
+
+        columns_button = ttk.Menubutton(toolbar, text="Columns")
+        columns_menu = tk.Menu(columns_button, tearoff=0)
+        columns_button.configure(menu=columns_menu)
+        for cid, name in zip(ids, columns):
+            columns_menu.add_checkbutton(
+                label=str(name), variable=visibility[cid], command=apply_column_visibility
+            )
+        columns_button.pack(side=tk.LEFT, padx=(0, 8))
 
         def apply_filter(_event=None):
             """Filter only the in-memory preview; never sends SQL to the server."""
