@@ -3097,8 +3097,10 @@ class MySQLIDLE:
         ).pack(side=tk.RIGHT)
 
         # The SQL console sits inside a white editor surface with its own subtle frame.
-        frame = tk.Frame(self.root, bg=colors["window"], padx=12, pady=(2, 12))
-        frame.pack(fill=tk.BOTH, expand=True)
+        # Tk widget padx/pady options accept a single distance; asymmetric spacing
+        # belongs to the geometry manager (pack), where tuple margins are supported.
+        frame = tk.Frame(self.root, bg=colors["window"], padx=12, pady=0)
+        frame.pack(fill=tk.BOTH, expand=True, pady=(2, 12))
         shell_surface = tk.Frame(
             frame, bg=colors["surface"], bd=0,
             highlightthickness=1, highlightbackground=colors["border"],
