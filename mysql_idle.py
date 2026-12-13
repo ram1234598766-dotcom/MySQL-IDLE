@@ -1524,7 +1524,7 @@ class ConnectDialog(tk.Toplevel):
             "Reset MySQL IDLE master password?",
             "This resets only the local MySQL IDLE app lock. It does NOT change, "
             "read, or reset any MySQL account password or database.\n\n"
-            "The current salted verifier and encrypted MySQL credential vault will be preserved as timestamped backups. "
+            "The current salted verifier and any existing encrypted MySQL credential vault will be preserved as timestamped backups. "
             "The old vault is encrypted with the old master password, so you must enter the MySQL account password again "
             "after creating a new master password.\n\n"
             "Anyone with access to this Windows account can perform this local reset. Continue?",
@@ -1548,7 +1548,7 @@ class ConnectDialog(tk.Toplevel):
         )
         messagebox.showinfo(
             "Local access reset",
-            "The previous verifier and encrypted credential vault were safely backed up. Restart MySQL IDLE and create "
+            "The previous verifier and any existing encrypted credential vault were safely backed up. Restart MySQL IDLE and create "
             "a new master password, then enter your MySQL account password again to create a new vault. "
             "Your MySQL account and databases are unchanged.",
             parent=self,
@@ -1688,6 +1688,10 @@ class ConnectDialog(tk.Toplevel):
 
         if self.master_password_var is not None:
             self.master_password_var.set("")
+        if self.master_password_confirm_var is not None:
+            self.master_password_confirm_var.set("")
+        if "password" in self.vars:
+            self.vars["password"].set("")
         self.result = values
         self.destroy()
 
@@ -1850,7 +1854,7 @@ class MasterPasswordDialog(tk.Toplevel):
             "Reset MySQL IDLE master password?",
             "This resets only the local MySQL IDLE app lock. It does NOT change, read, "
             "or reset any MySQL account password or database.\n\n"
-            "The current salted verifier and encrypted MySQL credential vault will be preserved as timestamped backups. "
+            "The current salted verifier and any existing encrypted MySQL credential vault will be preserved as timestamped backups. "
             "The old vault is encrypted with the old master password, so you must enter the MySQL account password again "
             "after creating a new master password.\n\n"
             "Anyone with access to this Windows account can perform this local reset. Continue?",
@@ -1874,7 +1878,7 @@ class MasterPasswordDialog(tk.Toplevel):
         )
         messagebox.showinfo(
             "Local access reset",
-            "The previous verifier and encrypted credential vault were safely backed up. Restart MySQL IDLE and create "
+            "The previous verifier and any existing encrypted credential vault were safely backed up. Restart MySQL IDLE and create "
             "a new master password, then enter your MySQL account password again to create a new vault. "
             "Your MySQL account and databases are unchanged.",
             parent=self,
