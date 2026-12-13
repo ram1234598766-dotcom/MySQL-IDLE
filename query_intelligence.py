@@ -190,11 +190,13 @@ def summarize_explain_json(payload: Any):
 
 
 def build_schema_snapshot(database: str, table_rows: list[tuple[Any, ...]],
-                          column_rows: list[tuple[Any, ...]], index_rows: list[tuple[Any, ...]]):
+                          column_rows: list[tuple[Any, ...]], index_rows: list[tuple[Any, ...]],
+                          foreign_key_rows: list[tuple[Any, ...]] = ()):
     """Normalize bounded information_schema results for desktop and Android."""
     tables = []
     columns = {}
     indexes = {}
+    foreign_keys = []
     for row in table_rows[:MAX_SCHEMA_TABLES]:
         name = str(row[0])
         tables.append({
@@ -219,9 +221,20 @@ def build_schema_snapshot(database: str, table_rows: list[tuple[Any, ...]],
         })
         if len(row) > 4 and row[4] is not None:
             entry["columns"].append(str(row[4]))
+    for row in foreign_key_rows[:MAX_SCHEMA_INDEX_ROWS]:
+        if len(row) < 7:
+            continue
+        foreign_keys.append({
+            "table": str(row[0]), "name": str(row[1]),
+            "column": str(row[2]), "position": int(row[3] or 0),
+            "referenced_schema": _as_text(row[4]),
+            "referenced_table": str(row[5]),
+            "referenced_column": str(row[6]),
+        })
     return {
         "database": str(database), "tables": tables, "columns": columns,
         "indexes": {table: list(entries.values()) for table, entries in indexes.items()},
+        "foreign_keys": foreign_keys,
         "truncated": (len(table_rows) > MAX_SCHEMA_TABLES or len(column_rows) > MAX_SCHEMA_COLUMNS
                       or len(index_rows) > MAX_SCHEMA_INDEX_ROWS),
     }
