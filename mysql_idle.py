@@ -388,7 +388,7 @@ def cell_to_str(value, limit=MAX_CELL_WIDTH):
             s = "0x" + bytes(value).hex()
     else:
         s = str(value)
-    s = s.replace("\r", "").replace("\n", "\\n").replace("\t", "\\t")
+    s = s.replace("\r", "").replace("\n", "\n").replace("\t", "\\t")
     if limit and len(s) > limit:
         s = s[: limit - 3] + "..."
     return s
@@ -3891,7 +3891,7 @@ class MySQLIDLE:
             messagebox.showerror(
                 "Master password unavailable",
                 "The master-password record could not be read. Startup is blocked; "
-                "the password will not be reset automatically.\\n\\n" + str(exc),
+                "the password will not be reset automatically.\n\n" + str(exc),
                 parent=self.root,
             )
             self.on_close()
@@ -5023,7 +5023,7 @@ class MySQLIDLE:
                 logging.exception("Could not save the experience-mode preference")
                 messagebox.showwarning(
                     "Experience preference not saved",
-                    "The layout changed, but MySQL IDLE could not save this preference.\\n\\n"
+                    "The layout changed, but MySQL IDLE could not save this preference.\n\n"
                     + str(exc),
                     parent=self.root,
                 )
@@ -5113,10 +5113,10 @@ class MySQLIDLE:
         example.pack(fill=tk.X)
         example.insert(
             "1.0",
-            "SELECT column_name\\n"
-            "FROM your_table\\n"
-            "WHERE column_name = 'value'\\n"
-            "ORDER BY column_name\\n"
+            "SELECT column_name\n"
+            "FROM your_table\n"
+            "WHERE column_name = 'value'\n"
+            "ORDER BY column_name\n"
             "LIMIT 20;",
         )
         example.configure(state=tk.DISABLED)
