@@ -33,7 +33,7 @@ def _single_line(value):
 
 def _sql_string(value):
     text = str(value)
-    if "\\\\" in text or "\\x00" in text:
+    if "\\" in text or "\x00" in text:
         raise SchemaComparisonError(
             "A default/comment containing backslashes or NUL bytes needs manual SQL-mode-aware quoting."
         )
