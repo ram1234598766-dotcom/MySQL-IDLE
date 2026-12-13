@@ -74,8 +74,14 @@ from query_intelligence import (
 from feature_governor import APPROVAL_TTL_SECONDS, FeatureGovernor
 from password_auth import (
     MIN_PASSWORD_LENGTH as MIN_MASTER_PASSWORD_LENGTH,
+    backup_encrypted_mysql_credentials,
     backup_password_record,
+    create_mysql_credentials_key,
+    encrypt_mysql_credentials,
+    encrypt_mysql_credentials_with_key,
+    load_encrypted_mysql_credentials,
     load_password_record,
+    save_encrypted_mysql_credentials,
     save_password_record,
     verify_password,
 )
@@ -234,6 +240,7 @@ APP_DATA_DIR = get_app_data_dir()
 LOG_DIR = APP_DATA_DIR / "logs"
 CONFIG_PATH = APP_DATA_DIR / "settings.json"
 MASTER_PASSWORD_PATH = APP_DATA_DIR / "master_password.json"
+MYSQL_CREDENTIALS_PATH = APP_DATA_DIR / "mysql_credentials.enc"
 LEGACY_CONFIG_PATH = Path.home() / ".mysql_idle.json"
 # SQL text can contain literals or tokens. Disk persistence is opt-in.
 SAVE_HISTORY = os.environ.get("MYSQLIDLE_SAVE_HISTORY", "").strip().lower() in {"1", "true", "yes"}
@@ -1135,7 +1142,10 @@ class ConnectDialog(tk.Toplevel):
         ("Database (optional)", "database", False),
     ]
 
-    def __init__(self, parent, defaults, require_master_password=False):
+    def __init__(
+        self, parent, defaults, require_master_password=False, *,
+        credential_master_password=None, credential_key=None, credential_salt=None,
+    ):
         super().__init__(parent, bg="white", padx=12, pady=10)
         self.title("Connect to MySQL")
         _apply_window_icon(self)
@@ -1147,6 +1157,10 @@ class ConnectDialog(tk.Toplevel):
         self.password_record = None
         self.master_attempts = 0
         self.master_password_var = None
+        self.credential_master_password = credential_master_password
+        self.credential_key = credential_key
+        self.credential_salt = credential_salt
+        self.encrypted_credentials = None
         self.master_password_confirm_var = None
         self.vars = {}
         entries = {}
@@ -1248,7 +1262,7 @@ class ConnectDialog(tk.Toplevel):
                 ).grid(row=1, column=2, sticky="w", padx=(8, 0), pady=4)
                 tk.Label(
                     access,
-                    text=f"Use at least {MIN_MASTER_PASSWORD_LENGTH} characters. Type it again in the confirmation field. This is not your MySQL account password.",
+                    text=f"Use at least {MIN_MASTER_PASSWORD_LENGTH} characters and confirm it below. Your master password unlocks the app and encrypts the MySQL login entered below.",
                     bg="white", fg="#475569", wraplength=390, justify=tk.LEFT,
                 ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 2))
             else:
@@ -1297,7 +1311,7 @@ class ConnectDialog(tk.Toplevel):
         ).grid(row=0, column=4, padx=3)
         tk.Label(
             profile_frame,
-            text="Stores host, port, username, database and TLS only. MySQL passwords are never saved.",
+            text="Profiles store server details only. The selected MySQL login is protected separately by your master password.",
             bg="white", fg="#64748B", anchor="w", justify=tk.LEFT, wraplength=470,
         ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(5, 0))
         profile_frame.columnconfigure(0, weight=1)
@@ -1464,7 +1478,7 @@ class ConnectDialog(tk.Toplevel):
         self.profile_name_var.set(name)
         messagebox.showinfo(
             "Connection profile saved",
-            "The profile is saved locally without a MySQL password. Enter the password when connecting.",
+            "The profile stores connection details only. The MySQL account password is stored separately in the encrypted credential vault after a successful connection.",
             parent=self,
         )
 
@@ -1517,6 +1531,7 @@ class ConnectDialog(tk.Toplevel):
         ):
             return
         try:
+            credential_backup = backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
             backup = backup_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
             logging.exception("Could not back up the master-password verifier")
@@ -1640,7 +1655,34 @@ class ConnectDialog(tk.Toplevel):
                     self.destroy()
                 return
             self.master_authenticated = True
+            vault_master_password = master_password
+        else:
+            vault_master_password = self.credential_master_password
 
+        try:
+            if self.credential_key is not None and self.credential_salt is not None:
+                self.encrypted_credentials = encrypt_mysql_credentials_with_key(
+                    self.credential_key, self.credential_salt, values
+                )
+            elif vault_master_password:
+                (
+                    self.encrypted_credentials,
+                    self.credential_key,
+                    self.credential_salt,
+                ) = encrypt_mysql_credentials(vault_master_password, values)
+        except (TypeError, ValueError) as exc:
+            messagebox.showerror(
+                "Could not protect MySQL credentials",
+                "The MySQL login could not be encrypted for secure reuse. "
+                "The connection was not started.\\n\\n" + str(exc),
+                parent=self,
+            )
+            return
+        finally:
+            self.credential_master_password = None
+
+        if self.master_password_var is not None:
+            self.master_password_var.set("")
         self.result = values
         self.destroy()
 
@@ -1655,6 +1697,7 @@ class MasterPasswordDialog(tk.Toplevel):
         self.resizable(False, False)
         self.password_record = password_record
         self.authenticated = False
+        self.master_password = None
         self.attempts = 0
         self.password_var = tk.StringVar()
         self.password_entry = None
@@ -1737,6 +1780,8 @@ class MasterPasswordDialog(tk.Toplevel):
         candidate = self.password_var.get()
         if verify_password(candidate, self.password_record):
             self.authenticated = True
+            self.master_password = candidate
+            self.password_var.set("")
             self.destroy()
             return
 
@@ -1771,6 +1816,7 @@ class MasterPasswordDialog(tk.Toplevel):
         ):
             return
         try:
+            credential_backup = backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
             backup = backup_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
             logging.exception("Could not back up the master-password verifier")
