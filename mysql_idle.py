@@ -90,6 +90,25 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
 APP_NAME = "MySQL IDLE"
 APP_VERSION = "3.5"
 
+# Keep these indexes aligned with the Tools menu created in MySQLIdleApp.
+# Index 1 is a separator; applying a state to it raises TclError: unknown option "-state".
+MOBILE_COMPANION_MENU_INDEX = 2
+STOP_MOBILE_COMPANION_MENU_INDEX = 3
+
+
+def _set_mobile_companion_menu_state(menu, *, companion_enabled, stop_enabled):
+    """Update only the two actionable mobile entries, never their separator."""
+    entries = (
+        (MOBILE_COMPANION_MENU_INDEX, tk.NORMAL if companion_enabled else tk.DISABLED),
+        (STOP_MOBILE_COMPANION_MENU_INDEX, tk.NORMAL if stop_enabled else tk.DISABLED),
+    )
+    for index, state in entries:
+        try:
+            menu.entryconfig(index, state=state)
+        except tk.TclError:
+            # The app may be closing while a background stop callback completes.
+            continue
+
 
 def _resource_path(relative_path):
     """Resolve assets from source or the bundled PyInstaller application."""
@@ -2794,28 +2813,31 @@ class MySQLIDLE:
         )
         brand_note.pack(side=tk.RIGHT, anchor="center", padx=(8, 4))
 
-        tk.Frame(self.root, bg="#263852", height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
+        tk.Frame(self.root, bg="#E2E8F0", height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
 
-        # Two-row quick-action toolbar keeps common features visible at narrower widths.
-        toolbar = tk.Frame(self.root, bg="#EAF0F7", padx=12, pady=6, bd=0)
+        # A restrained neutral toolbar keeps actions distinct without a full-width blue band.
+        toolbar = tk.Frame(self.root, bg="#F8FAFC", padx=16, pady=7, bd=0)
         toolbar.pack(side=tk.TOP, fill=tk.X)
         self.toolbar_frame = toolbar
         rows = []
         for _ in range(2):
-            action_row = tk.Frame(toolbar, bg="#EAF0F7", bd=0)
-            action_row.pack(side=tk.TOP, fill=tk.X, pady=2)
+            action_row = tk.Frame(toolbar, bg="#F8FAFC", bd=0)
+            action_row.pack(side=tk.TOP, fill=tk.X, pady=3)
             rows.append(action_row)
 
         def quick_action(parent, text, command, primary=False):
             return tk.Button(
                 parent, text=text, command=command,
                 font=("Segoe UI", 9, "bold"),
-                bg="#2563EB" if primary else "#FFFFFF",
-                fg="#FFFFFF" if primary else "#20314B",
-                activebackground="#1D4ED8" if primary else "#DCE8F7",
-                activeforeground="#FFFFFF" if primary else "#14213A",
-                relief=tk.FLAT, bd=0, padx=11, pady=6,
-                highlightthickness=0, cursor="hand2",
+                bg="#1D4ED8" if primary else "#FFFFFF",
+                fg="#FFFFFF" if primary else "#334155",
+                activebackground="#1E40AF" if primary else "#F1F5F9",
+                activeforeground="#FFFFFF" if primary else "#0F172A",
+                relief=tk.FLAT, bd=0, padx=13, pady=7,
+                highlightthickness=0 if primary else 1,
+                highlightbackground="#DCE3EC",
+                highlightcolor="#94A3B8",
+                cursor="hand2",
             )
 
         quick_action(rows[0], "Connect", self.connect_dialog, primary=True).pack(side=tk.LEFT, padx=(0, 7))
@@ -2823,22 +2845,22 @@ class MySQLIDLE:
         quick_action(rows[0], "SQL Workspace", self.show_sql_workspace).pack(side=tk.LEFT, padx=3)
         quick_action(rows[0], "Format SQL", self.format_sql_input).pack(side=tk.LEFT, padx=3)
         quick_action(rows[0], "Explain SELECT", self.explain_current_query).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[1], "Database Dashboard", self.show_database_dashboard, primary=True).pack(side=tk.LEFT, padx=(0, 3))
+        quick_action(rows[1], "Database Dashboard", self.show_database_dashboard).pack(side=tk.LEFT, padx=(0, 3))
         quick_action(rows[1], "Schema Explorer", self.show_schema_explorer).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Result Grid", self.show_grid).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Feature Governance", self.show_feature_governance).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Mobile Companion", self.show_mobile_companion).pack(side=tk.LEFT, padx=3)
 
-        status = tk.Frame(self.root, bg="#EAF0F7", padx=10, pady=5)
+        status = tk.Frame(self.root, bg="#F8FAFC", padx=10, pady=5)
         status.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_var = tk.StringVar(value="Not connected")
         self.hint_var = tk.StringVar()
         tk.Label(
-            status, textvariable=self.status_var, bg="#EAF0F7", fg="#334155",
+            status, textvariable=self.status_var, bg="#F8FAFC", fg="#334155",
             anchor="w", padx=4, font=("Segoe UI", 9),
         ).pack(side=tk.LEFT)
         tk.Label(
-            status, textvariable=self.hint_var, bg="#EAF0F7", fg="#64748B",
+            status, textvariable=self.hint_var, bg="#F8FAFC", fg="#64748B",
             anchor="e", padx=4, font=("Segoe UI", 9),
         ).pack(side=tk.RIGHT)
 
@@ -4445,7 +4467,9 @@ class MySQLIDLE:
                 governor=self.governor, password_record=password_record
             )
             self.mobile_server.start()
-            self.tools_menu.entryconfig(1, state=tk.NORMAL)
+            _set_mobile_companion_menu_state(
+                self.tools_menu, companion_enabled=True, stop_enabled=True
+            )
             self.with_output(lambda: self.write("Android / Mobile Companion enabled on the local network.\n", "info"))
             self._show_mobile_companion_dialog()
         except Exception as exc:
@@ -4502,17 +4526,15 @@ class MySQLIDLE:
         if self._mobile_stopping:
             return
         server, self.mobile_server = self.mobile_server, None
-        try:
-            self.tools_menu.entryconfig(1, state=tk.DISABLED)
-        except tk.TclError:
-            pass
         if server is None:
+            _set_mobile_companion_menu_state(
+                self.tools_menu, companion_enabled=True, stop_enabled=False
+            )
             return
         self._mobile_stopping = True
-        try:
-            self.tools_menu.entryconfig(0, state=tk.DISABLED)
-        except tk.TclError:
-            pass
+        _set_mobile_companion_menu_state(
+            self.tools_menu, companion_enabled=False, stop_enabled=False
+        )
 
         def stop_in_background():
             try:
@@ -4534,11 +4556,9 @@ class MySQLIDLE:
 
     def _mobile_companion_stopped(self):
         self._mobile_stopping = False
-        try:
-            self.tools_menu.entryconfig(0, state=tk.NORMAL)
-            self.tools_menu.entryconfig(1, state=tk.DISABLED)
-        except tk.TclError:
-            pass
+        _set_mobile_companion_menu_state(
+            self.tools_menu, companion_enabled=True, stop_enabled=False
+        )
         if not self._closing:
             self.with_output(lambda: self.write("Android / Mobile Companion stopped; paired sessions were closed.\n", "info"))
 
