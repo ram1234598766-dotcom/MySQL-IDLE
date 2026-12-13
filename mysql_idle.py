@@ -4780,15 +4780,43 @@ class MySQLIDLE:
         ttk.Button(actions, text="Preview 100 rows", command=preview_selected).pack(side=tk.RIGHT)
 
     def report_callback_exception(self, exc_type, exc_value, exc_traceback):
-        logging.error("Unhandled user-interface callback exception", exc_info=(exc_type, exc_value, exc_traceback))
+        """Log callback failures and recover an authenticated but hidden workspace."""
+        logging.error(
+            "Unhandled user-interface callback exception",
+            exc_info=(exc_type, exc_value, exc_traceback),
+        )
+
+        # Startup and authentication flows intentionally withdraw the shell while
+        # dialogs are active. Once the master password has been verified, never let
+        # an unrelated later Tk callback error leave the process hidden indefinitely.
+        if bool(getattr(self, "master_authenticated", False)):
+            try:
+                if not self.root.winfo_viewable():
+                    self.root.deiconify()
+                    self.root.lift()
+                    hint_var = getattr(self, "hint_var", None)
+                    if hint_var is not None:
+                        hint_var.set(
+                            "Master password verified · an interface error occurred. "
+                            "Your workspace is available."
+                        )
+                    update_status = getattr(self, "update_status", None)
+                    if callable(update_status):
+                        update_status()
+            except Exception:
+                logging.exception("Could not reveal the authenticated workspace after a UI callback error")
+
         try:
             messagebox.showerror(
                 f"{APP_NAME} encountered an error",
-                f"{exc_value}\n\nDetails were saved to the application log in:\n{LOG_DIR}",
+                f"{exc_value}\\n\\nDetails were saved to the application log in:\\n{LOG_DIR}",
                 parent=self.root,
             )
-        except tk.TclError:
-            pass
+        except Exception:
+            # Message-box backends can fail for reasons other than TclError (for
+            # example, a damaged Tk interpreter). Do not let the error reporter
+            # itself throw another uncaught callback exception.
+            logging.exception("Could not display the user-interface callback error dialog")
 
     def show_diagnostics(self):
         messagebox.showinfo(f"{APP_NAME} Environment Check", runtime_diagnostics(), parent=self.root)

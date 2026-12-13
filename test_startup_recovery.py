@@ -23,7 +23,10 @@ class _FakeRoot:
         self.lifted = True
 
     def withdraw(self):
-        pass
+        self.visible = False
+
+    def winfo_viewable(self):
+        return self.visible
 
     def destroy(self):
         self.destroyed = True
@@ -225,6 +228,60 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
         self.assertIn("File → Connect", app.hint_var.value)
         self.assertTrue(app.status_refreshed)
         self.assertEqual(prompt.call_count, 2)
+
+
+    def test_global_callback_error_reveals_authenticated_hidden_workspace(self):
+        root = _FakeRoot()
+        app = object.__new__(mysql_idle.MySQLIDLE)
+        app.root = root
+        app.master_authenticated = True
+        app.hint_var = _FakeValue()
+        app.update_status = lambda: setattr(app, "status_refreshed", True)
+
+        with (
+            patch.object(mysql_idle.logging, "error"),
+            patch.object(mysql_idle.messagebox, "showerror"),
+        ):
+            app.report_callback_exception(RuntimeError, RuntimeError("callback failed"), None)
+
+        self.assertTrue(root.visible)
+        self.assertTrue(root.lifted)
+        self.assertIn("workspace is available", app.hint_var.value)
+        self.assertTrue(app.status_refreshed)
+
+    def test_global_callback_error_does_not_reveal_workspace_before_authentication(self):
+        root = _FakeRoot()
+        app = object.__new__(mysql_idle.MySQLIDLE)
+        app.root = root
+        app.master_authenticated = False
+        app.hint_var = _FakeValue()
+        app.update_status = lambda: setattr(app, "status_refreshed", True)
+
+        with (
+            patch.object(mysql_idle.logging, "error"),
+            patch.object(mysql_idle.messagebox, "showerror"),
+        ):
+            app.report_callback_exception(RuntimeError, RuntimeError("unlock callback failed"), None)
+
+        self.assertFalse(root.visible)
+        self.assertFalse(root.lifted)
+        self.assertFalse(hasattr(app, "status_refreshed"))
+
+    def test_global_callback_error_reporter_swallows_non_tcl_dialog_errors(self):
+        root = _FakeRoot()
+        app = object.__new__(mysql_idle.MySQLIDLE)
+        app.root = root
+        app.master_authenticated = False
+
+        with (
+            patch.object(mysql_idle.logging, "error"),
+            patch.object(mysql_idle.logging, "exception"),
+            patch.object(
+                mysql_idle.messagebox, "showerror",
+                side_effect=RuntimeError("dialog backend failure"),
+            ),
+        ):
+            app.report_callback_exception(RuntimeError, RuntimeError("callback failed"), None)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
