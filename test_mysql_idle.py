@@ -30,6 +30,22 @@ import result_comparison
 from result_comparison import compare_result_spools
 
 
+class DesktopAppearanceTests(unittest.TestCase):
+    def test_primary_toolbar_action_uses_teal_and_white_contrast(self):
+        background, foreground = mysql_idle._toolbar_button_colors(primary=True)
+        self.assertEqual(background, "#0F766E")
+        self.assertEqual(foreground, "#FFFFFF")
+
+    def test_toolbar_hover_states_are_distinct_and_neutral_actions_stay_neutral(self):
+        normal, normal_text = mysql_idle._toolbar_button_colors()
+        hovered, hovered_text = mysql_idle._toolbar_button_colors(hovered=True)
+        self.assertEqual(normal, "#F8FAFC")
+        self.assertEqual(normal_text, "#172536")
+        self.assertEqual(hovered, "#EAF0F6")
+        self.assertEqual(hovered_text, "#172536")
+        self.assertNotEqual(normal, hovered)
+
+
 class MobileCompanionMenuStateTests(unittest.TestCase):
     class FakeMenu:
         def __init__(self):
