@@ -147,7 +147,7 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
 
     def test_startup_connection_error_dialog_failure_reveals_authenticated_workspace(self):
         root = _FakeRoot()
-        app = type("StartupApp", (), {})()
+        app = object.__new__(mysql_idle.MySQLIDLE)
         app._closing = False
         app._startup_reveal_pending = True
         app.connected = False
@@ -176,7 +176,7 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
     def test_startup_connection_retry_scheduling_failure_reveals_workspace(self):
         root = _FakeRoot()
         root.after_idle = lambda callback: (_ for _ in ()).throw(RuntimeError("Tk is closing"))
-        app = type("StartupApp", (), {})()
+        app = object.__new__(mysql_idle.MySQLIDLE)
         app._closing = False
         app._startup_reveal_pending = True
         app.connected = False
@@ -201,7 +201,7 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
 
     def test_startup_retry_dialog_construction_failure_reveals_workspace(self):
         root = _FakeRoot()
-        app = type("StartupApp", (), {})()
+        app = object.__new__(mysql_idle.MySQLIDLE)
         app._closing = False
         app._startup_reveal_pending = True
         app.connected = False
