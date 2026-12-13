@@ -142,7 +142,7 @@ def _object_signature(item):
     """Return a stable signature for normalized index or foreign-key metadata."""
     if not isinstance(item, dict):
         return ()
-    if "columns" in item:
+    if "columns" in item and "referenced_table" not in item and "referenced_schema" not in item:
         columns = tuple(
             (int(part.get("position", 0)), str(part.get("column") or "").casefold(),
              part.get("prefix_length"), str(part.get("collation") or "").casefold())
