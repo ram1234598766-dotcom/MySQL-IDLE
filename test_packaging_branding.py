@@ -339,5 +339,22 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn('path == "/api/schema"', mobile)
 
 
+    def test_release_version_metadata_is_consistent(self):
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        installer = (ROOT / "MySQLIDLE.iss").read_text(encoding="utf-8")
+        android = (ROOT / "android-app" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github" / "workflows" / "build-exe-apk.yml").read_text(encoding="utf-8")
+        self.assertIn('APP_VERSION = "3.3"', desktop)
+        self.assertIn('version = "3.3.0"', metadata)
+        self.assertIn('# MySQL IDLE 3.3', readme)
+        self.assertIn('MySQL IDLE 3.3 Build N', readme)
+        self.assertIn('#define MyAppVersion "3.3.0"', installer)
+        self.assertIn('versionName = ciBuildNumber?.let { "3.3.0+$it" } ?: "3.3.0"', android)
+        self.assertIn("v3.3.0-build.{0}", workflow)
+        self.assertIn("MySQL IDLE 3.3 Build", workflow)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
