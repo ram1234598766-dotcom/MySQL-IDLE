@@ -7,6 +7,25 @@ ROOT = Path(__file__).resolve().parent
 
 
 class PackagingBrandingTests(unittest.TestCase):
+    def test_beginner_and_developer_experience_modes_keep_advanced_features_available(self):
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        workspace = (ROOT / "sql_workspace.py").read_text(encoding="utf-8")
+
+        self.assertIn('label="Beginner experience"', desktop)
+        self.assertIn('label="Developer experience"', desktop)
+        self.assertIn('beginner_panel.pack(side=tk.TOP, fill=tk.X)', desktop)
+        self.assertIn('developer_toolbar.pack(side=tk.TOP, fill=tk.X)', desktop)
+        self.assertIn('"1  Connect to MySQL"', desktop)
+        self.assertIn('"2  Explore tables"', desktop)
+        self.assertIn('"3  Try a safe query"', desktop)
+        self.assertIn("def show_beginner_guide(self):", desktop)
+        self.assertIn("def insert_beginner_query(self):", desktop)
+        self.assertIn("Advanced tools remain available from the menus.", desktop)
+        self.assertIn("experience_mode=self.experience_mode", desktop)
+        self.assertIn('experience_mode="developer"', workspace)
+        self.assertIn('if self.experience_mode == "beginner":', workspace)
+        self.assertIn("Beginner tip: start with SELECT to read data.", workspace)
+
     def test_both_windows_executables_embed_the_generated_product_icon(self):
         for filename in ("mysql_idle.spec", "mysql_idle_portable.spec"):
             with self.subTest(filename=filename):
