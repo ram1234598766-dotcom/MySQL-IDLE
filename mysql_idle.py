@@ -453,6 +453,51 @@ def export_csv_result_rows(source_path, destination_path, columns, row_indices):
                 pass
 
 
+def filter_csv_result_rows(
+    source_path, needle, max_rows=MAX_GRID_ROWS, max_cell_width=MAX_CELL_WIDTH
+):
+    """Search complete cells in a bounded spool prefix and return display-ready rows.
+
+    Returned items are (zero-based source row index, truncated display values).
+    Full cell values are checked during the scan but are not retained in memory.
+    """
+    if not isinstance(needle, str):
+        raise TypeError("needle must be a string.")
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 0:
+        raise ValueError("max_rows must be a non-negative integer.")
+    if (
+        isinstance(max_cell_width, bool)
+        or not isinstance(max_cell_width, int)
+        or max_cell_width < 3
+    ):
+        raise ValueError("max_cell_width must be an integer of at least 3.")
+    query = needle.casefold()
+    matches = []
+    previous_field_limit = csv.field_size_limit()
+    try:
+        try:
+            csv.field_size_limit(2**31 - 1)
+        except OverflowError:
+            csv.field_size_limit(2**30)
+        with open(source_path, "r", newline="", encoding="utf-8-sig") as handle:
+            reader = csv.reader(handle)
+            next(reader, None)  # Skip the column header.
+            for row_index, row in enumerate(reader):
+                if row_index >= max_rows:
+                    break
+                if query and not any(query in value.casefold() for value in row):
+                    continue
+                display = [
+                    value if len(value) <= max_cell_width
+                    else value[:max_cell_width - 3] + "..."
+                    for value in row
+                ]
+                matches.append((row_index, display))
+        return matches
+    finally:
+        csv.field_size_limit(previous_field_limit)
+
+
 def quote_ident(name):
     """`db`.`table` style quoting; accepts 'table' or 'db.table'."""
     parts = [p.strip().strip("`") for p in name.split(".")]
@@ -4448,11 +4493,18 @@ class MySQLIDLE:
             token = state["render_token"]
             state["loaded"] = False
             tree.delete(*tree.get_children(""))
-            needle = filter_var.get().strip().casefold()
-            matches = [
-                (row_index, row) for row_index, row in enumerate(shown)
-                if not needle or any(needle in value.casefold() for value in row)
-            ]
+            needle = filter_var.get().strip()
+            try:
+                if needle:
+                    matches = filter_csv_result_rows(
+                        result["path"], needle, max_rows=len(shown),
+                        max_cell_width=MAX_CELL_WIDTH,
+                    )
+                else:
+                    matches = list(enumerate(shown))
+            except (OSError, csv.Error, TypeError, ValueError) as exc:
+                status_var.set(f"Could not filter the result preview: {exc}")
+                return
             status_var.set(
                 f"Showing {len(matches):,} of {len(shown):,} preview row(s)"
                 + (f" · result truncated at {MAX_GRID_ROWS:,} rows" if capped else "")

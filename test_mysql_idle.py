@@ -115,6 +115,57 @@ class GridClipboardTests(unittest.TestCase):
                 ["selected.csv", "source.csv"],
             )
 
+    def test_filter_searches_full_cell_text_beyond_display_truncation(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_spool_filter_") as tmp:
+            source = Path(tmp) / "result.csv"
+            long_value = ("x" * (mysql_idle.MAX_CELL_WIDTH + 40)) + "NeedleAtTheEnd"
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "payload"])
+                writer.writerow(["1", long_value])
+                writer.writerow(["2", "another row"])
+            matches = mysql_idle.filter_csv_result_rows(
+                source, "needleattheend", max_rows=2
+            )
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0][0], 0)
+            self.assertEqual(
+                matches[0][1][1],
+                long_value[:mysql_idle.MAX_CELL_WIDTH - 3] + "...",
+            )
+            self.assertNotIn("NeedleAtTheEnd", matches[0][1][1])
+
+    def test_filter_search_is_case_insensitive_and_respects_preview_row_limit(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_spool_filter_limit_") as tmp:
+            source = Path(tmp) / "result.csv"
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "payload"])
+                writer.writerow(["1", "first MATCH"])
+                writer.writerow(["2", "second match"])
+                writer.writerow(["3", "third MATCH"])
+            matches = mysql_idle.filter_csv_result_rows(
+                source, "match", max_rows=2
+            )
+            self.assertEqual([item[0] for item in matches], [0, 1])
+            self.assertEqual(
+                mysql_idle.filter_csv_result_rows(source, "missing", max_rows=3), []
+            )
+
+    def test_filter_helper_validates_arguments_and_restores_csv_field_limit(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_spool_filter_validation_") as tmp:
+            source = Path(tmp) / "result.csv"
+            source.write_text("id\\n1\\n", encoding="utf-8")
+            previous_limit = csv.field_size_limit()
+            with self.assertRaises(TypeError):
+                mysql_idle.filter_csv_result_rows(source, None)
+            with self.assertRaises(ValueError):
+                mysql_idle.filter_csv_result_rows(source, "x", max_rows=-1)
+            with self.assertRaises(ValueError):
+                mysql_idle.filter_csv_result_rows(source, "x", max_cell_width=2)
+            self.assertEqual(csv.field_size_limit(), previous_limit)
+
+
     def test_selected_row_csv_export_preserves_destination_on_replace_failure(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_replace_") as tmp:
             root = Path(tmp)
