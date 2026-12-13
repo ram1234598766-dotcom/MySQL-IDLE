@@ -27,6 +27,10 @@ def _column_key(column):
     return str(column.get("name", "")).casefold()
 
 
+def _single_line(value):
+    return str(value).replace("\r", " ").replace("\n", " ")
+
+
 def _sql_string(value):
     return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'").replace("\x00", "\\0") + "'"
 
@@ -57,12 +61,20 @@ def render_add_column_definition(column):
         if str(column.get("nullable", "YES")).upper() == "NO":
             parts.append("NOT NULL")
 
+        if "auto_increment" in extra_lower:
+            raise SchemaComparisonError(
+                "Adding AUTO_INCREMENT safely requires a matching primary-key/index plan; review manually."
+            )
         default = column.get("default")
+        if str(column.get("nullable", "YES")).upper() == "NO" and default is None:
+            raise SchemaComparisonError(
+                "A NOT NULL column without a default may fail when the target table already contains rows."
+            )
         if default is not None:
             default_text = str(default)
             if "default_generated" in extra_lower:
                 if not re.fullmatch(
-                    r"(?i)(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|LOCALTIME|LOCALTIMESTAMP)(\(\d+\))?",
+                    r"(?i)(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|LOCALTIME|LOCALTIMESTAMP)(\(\d*\))?",
                     default_text.strip(),
                 ):
                     raise SchemaComparisonError(
@@ -134,8 +146,8 @@ def build_schema_comparison(source_database: str, target_database: str, *,
     changes = []
     migration = [
         "-- MySQL IDLE additive schema migration preview",
-        f"-- Source schema: {source_database}",
-        f"-- Target schema: {target_database}",
+        f"-- Source schema: {_single_line(source_database)}",
+        f"-- Target schema: {_single_line(target_database)}",
         "-- Generated from read-only information_schema metadata.",
         "-- Review and test this file before use. It is NOT executed by MySQL IDLE.",
         "-- Only missing tables and missing columns are generated.",
@@ -150,7 +162,7 @@ def build_schema_comparison(source_database: str, target_database: str, *,
     for table in source_only:
         create_sql = (source_create_statements or {}).get(table)
         if isinstance(create_sql, str) and re.match(r"^\s*CREATE\s+TABLE\b", create_sql, re.IGNORECASE):
-            migration.extend([f"-- Create source-only table: {table}", create_sql.rstrip().rstrip(";") + ";", ""])
+            migration.extend([f"-- Create source-only table: {_single_line(table)}", create_sql.rstrip().rstrip(";") + ";", ""])
             generated_count += 1
             changes.append({
                 "kind": "missing_table_in_target", "table": table, "column": "",
@@ -186,7 +198,7 @@ def build_schema_comparison(source_database: str, target_database: str, *,
                     f"ADD COLUMN {definition};"
                 )
                 migration.extend([
-                    f"-- Add source-only column {table}.{column['name']}",
+                    f"-- Add source-only column {_single_line(table)}.{_single_line(column['name'])}",
                     statement,
                     "",
                 ])
