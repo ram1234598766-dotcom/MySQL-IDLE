@@ -1394,7 +1394,16 @@ class DatabaseWorker(threading.Thread):
                 (database, MAX_SCHEMA_INDEX_ROWS + 1),
             )
             indexes = cur.fetchall()
-        snapshot = build_schema_snapshot(database, tables, columns, indexes)
+            cur.execute(
+                "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, ORDINAL_POSITION, "
+                "REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME "
+                "FROM information_schema.KEY_COLUMN_USAGE "
+                "WHERE TABLE_SCHEMA=%s AND REFERENCED_TABLE_NAME IS NOT NULL "
+                "ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION LIMIT %s",
+                (database, MAX_SCHEMA_INDEX_ROWS + 1),
+            )
+            foreign_keys = cur.fetchall()
+        snapshot = build_schema_snapshot(database, tables, columns, indexes, foreign_keys)
         self.emit("schema_result", snapshot)
 
     def _backup_database(self, payload):
@@ -1887,6 +1896,7 @@ class MySQLIDLE:
         db_m.add_command(label="Show Tables", command=lambda: self.inject("SHOW TABLES;"))
         db_m.add_command(label="Describe Table...", command=self.menu_describe_table)
         db_m.add_command(label="Schema Explorer...", command=self.show_schema_explorer)
+        db_m.add_command(label="Visual ER Diagram...", command=self.show_schema_diagram)
         db_m.add_command(label="Compare with Another Database...", command=self.compare_schema_with_database)
         db_m.add_separator()
         db_m.add_command(label="Back Up Current Database...", command=self.backup_current_database)
