@@ -7,6 +7,8 @@ import os
 import time
 import sys
 import tempfile
+import zipfile
+import xml.etree.ElementTree as ET
 import types
 import unittest
 from unittest.mock import patch
@@ -378,6 +380,70 @@ class JSONResultExportTests(unittest.TestCase):
                     mysql_idle.export_csv_result_to_json(source, destination, ["id"])
             self.assertEqual(destination.read_text(encoding="utf-8"), "previous-result")
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["result.json", "spool.csv"])
+
+
+
+class XLSXResultExportTests(unittest.TestCase):
+    def test_streams_full_result_as_safe_inline_string_cells(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_xlsx_export_") as tmp:
+            root = Path(tmp)
+            source = root / "spool.csv"
+            destination = root / "result.xlsx"
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "note"])
+                writer.writerow(["1", "=SUM(A1:A2)"])
+                writer.writerow(["2", "東京 & <tag>\\nsecond line"])
+                writer.writerow(["3", "control\\x01 removed"])
+            previous_limit = csv.field_size_limit()
+            exported = mysql_idle.export_csv_result_to_xlsx(
+                source, destination, ["id", "note"]
+            )
+            self.assertEqual(exported, destination)
+            self.assertEqual(csv.field_size_limit(), previous_limit)
+            with zipfile.ZipFile(destination) as workbook:
+                self.assertIsNone(workbook.testzip())
+                sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+            namespace = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            rows = sheet.findall(".//x:sheetData/x:row", namespace)
+            self.assertEqual(len(rows), 4)
+            cells = rows[1].findall("x:c", namespace)
+            self.assertEqual(cells[1].attrib["t"], "inlineStr")
+            self.assertEqual(cells[1].findtext("x:is/x:t", namespaces=namespace), "=SUM(A1:A2)")
+            third_row = rows[2].findall("x:c", namespace)
+            self.assertEqual(
+                third_row[1].findtext("x:is/x:t", namespaces=namespace),
+                "東京 & <tag>\\nsecond line",
+            )
+            fourth_row = rows[3].findall("x:c", namespace)
+            self.assertEqual(
+                fourth_row[1].findtext("x:is/x:t", namespaces=namespace),
+                "control removed",
+            )
+            self.assertTrue(source.is_file(), "the CSV result spool must remain untouched")
+
+    def test_excel_column_names_and_limits(self):
+        self.assertEqual(mysql_idle._xlsx_column_name(1), "A")
+        self.assertEqual(mysql_idle._xlsx_column_name(26), "Z")
+        self.assertEqual(mysql_idle._xlsx_column_name(27), "AA")
+        self.assertEqual(mysql_idle._xlsx_column_name(16384), "XFD")
+        with self.assertRaises(ValueError):
+            mysql_idle._xlsx_column_name(16385)
+
+    def test_oversized_cell_preserves_existing_destination_and_cleans_temp(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_xlsx_limit_") as tmp:
+            root = Path(tmp)
+            source = root / "spool.csv"
+            destination = root / "result.xlsx"
+            with source.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["value"])
+                writer.writerow(["x" * 32768])
+            destination.write_text("previous-result", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                mysql_idle.export_csv_result_to_xlsx(source, destination, ["value"])
+            self.assertEqual(destination.read_text(encoding="utf-8"), "previous-result")
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["result.xlsx", "spool.csv"])
 
 
 
