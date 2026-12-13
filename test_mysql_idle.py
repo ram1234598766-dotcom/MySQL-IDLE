@@ -959,5 +959,66 @@ class QueryBatchOutcomeTests(unittest.TestCase):
 
 
 
+
+class WorkspaceQueryCancellationTests(unittest.TestCase):
+    def make_worker(self, active_request_id="workspace-7", thread_id=4321):
+        worker = mysql_idle.DatabaseWorker.__new__(mysql_idle.DatabaseWorker)
+        worker._active_lock = __import__("threading").Lock()
+        worker._active_thread_id = thread_id
+        worker._active_workspace_request_id = active_request_id
+        worker._credentials = {
+            "host": "localhost", "port": 3306, "user": "tester",
+            "password": "test-only", "tls_verify": False,
+        }
+        worker.output = lambda *args, **kwargs: None
+        emitted = []
+        worker.emit = lambda *event: emitted.append(event)
+        return worker, emitted
+
+    def test_stale_workspace_cancel_never_targets_a_different_active_request(self):
+        worker, emitted = self.make_worker(active_request_id="workspace-8")
+        with patch.object(mysql_idle.pymysql, "connect", side_effect=AssertionError("must not connect")):
+            worker._cancel_active_query(False, "workspace-7")
+        self.assertEqual(len(emitted), 1)
+        self.assertEqual(emitted[0][0], "workspace_query_cancel_result")
+        self.assertEqual(emitted[0][1:], (
+            "workspace-7", False,
+            "The selected workspace query is no longer active; no other query was cancelled.",
+        ))
+
+    def test_matching_workspace_without_active_statement_reports_safe_noop(self):
+        worker, emitted = self.make_worker(active_request_id="workspace-7", thread_id=None)
+        with patch.object(mysql_idle.pymysql, "connect", side_effect=AssertionError("must not connect")):
+            worker._cancel_active_query(False, "workspace-7")
+        self.assertEqual(emitted[0][0], "workspace_query_cancel_result")
+        self.assertIs(emitted[0][2], False)
+        self.assertIn("No query was cancelled", emitted[0][3])
+
+    def test_matching_workspace_sends_kill_query_to_the_active_thread(self):
+        worker, emitted = self.make_worker()
+        statements = []
+        class FakeCursor:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def execute(self, statement):
+                statements.append(statement)
+        closed = []
+        class FakeControlConnection:
+            def cursor(self):
+                return FakeCursor()
+            def close(self):
+                closed.append(True)
+        with patch.object(mysql_idle.pymysql, "connect", return_value=FakeControlConnection()):
+            worker._cancel_active_query(False, "workspace-7")
+        self.assertEqual(statements, ["KILL QUERY 4321"])
+        self.assertEqual(closed, [True])
+        self.assertEqual(emitted[0][0], "workspace_query_cancel_result")
+        self.assertEqual(emitted[0][1], "workspace-7")
+        self.assertIs(emitted[0][2], True)
+        self.assertIn("Waiting for the active statement", emitted[0][3])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

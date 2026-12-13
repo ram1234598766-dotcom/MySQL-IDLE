@@ -1683,6 +1683,7 @@ class DatabaseWorker(threading.Thread):
         self._credentials = None  # In-memory only; never written to the config file.
         self._active_lock = threading.Lock()
         self._active_thread_id = None
+        self._active_workspace_request_id = None
         self._temp_dir = tempfile.TemporaryDirectory(prefix="mysql_idle_results_")
         _mark_temp_directory(self._temp_dir.name)
         self.start()
@@ -1711,23 +1712,31 @@ class DatabaseWorker(threading.Thread):
                     query_payload = dict(payload or {})
                     query_payload.pop("workspace_request_id", None)
                     if workspace_request_id:
+                        with self._active_lock:
+                            self._active_workspace_request_id = str(workspace_request_id)
                         self.emit("workspace_query_started", workspace_request_id)
                     try:
-                        outcome = self._run_query_batch(**query_payload)
-                    except Exception:
+                        try:
+                            outcome = self._run_query_batch(**query_payload)
+                        except Exception:
+                            if workspace_request_id:
+                                self.emit("workspace_query_done", workspace_request_id, {
+                                    "success": False, "completed": 0,
+                                    "total": len(query_payload.get("statements", [])),
+                                    "elapsed": 0.0,
+                                })
+                            raise
                         if workspace_request_id:
-                            self.emit("workspace_query_done", workspace_request_id, {
+                            self.emit("workspace_query_done", workspace_request_id, outcome or {
                                 "success": False, "completed": 0,
                                 "total": len(query_payload.get("statements", [])),
                                 "elapsed": 0.0,
                             })
-                        raise
-                    if workspace_request_id:
-                        self.emit("workspace_query_done", workspace_request_id, outcome or {
-                            "success": False, "completed": 0,
-                            "total": len(query_payload.get("statements", [])),
-                            "elapsed": 0.0,
-                        })
+                    finally:
+                        if workspace_request_id:
+                            with self._active_lock:
+                                if self._active_workspace_request_id == str(workspace_request_id):
+                                    self._active_workspace_request_id = None
                 elif kind == "script":
                     self._run_script(**payload)
                 elif kind == "autocommit":
@@ -1849,6 +1858,7 @@ class DatabaseWorker(threading.Thread):
         self._credentials = None
         with self._active_lock:
             self._active_thread_id = None
+            self._active_workspace_request_id = None
         if emit_state:
             self._emit_connection_state()
 
@@ -2372,22 +2382,38 @@ class DatabaseWorker(threading.Thread):
         except Exception as exc:
             self.output(fmt_error(exc) + "\n", "error")
 
-    def request_cancel(self, silent=False):
-        """Cancel the active server query using a separate control connection."""
-        threading.Thread(
-            target=self._cancel_active_query, args=(silent,),
+    def request_cancel(self, silent=False, expected_request_id=None):
+        """Request cancellation, optionally scoped to one SQL Workspace request."""
+        thread = threading.Thread(
+            target=self._cancel_active_query, args=(silent, expected_request_id),
             name="mysql-idle-cancel", daemon=True,
-        ).start()
+        )
+        thread.start()
+        return thread
 
-    def _cancel_active_query(self, silent):
+    def _cancel_active_query(self, silent, expected_request_id=None):
         # Hold the lock until KILL QUERY completes, preventing a race where the
         # worker advances to the next statement on the same MySQL connection.
+        # Workspace cancellations are additionally bound to their request ID so
+        # a late button click can never cancel a different queued SQL job.
         with self._active_lock:
+            active_request_id = self._active_workspace_request_id
+            if expected_request_id is not None and active_request_id != expected_request_id:
+                message = "The selected workspace query is no longer active; no other query was cancelled."
+                self.emit("workspace_query_cancel_result", expected_request_id, False, message)
+                return
             thread_id = self._active_thread_id
             credentials = dict(self._credentials or {})
             if not thread_id or not credentials:
-                if not silent:
-                    self.output("No running query to cancel.\n", "info")
+                message = (
+                    "The workspace batch is active, but no MySQL statement is executing at this instant. "
+                    "No query was cancelled; retry while the statement is running."
+                    if expected_request_id is not None else "No running query to cancel."
+                )
+                if expected_request_id is not None:
+                    self.emit("workspace_query_cancel_result", expected_request_id, False, message)
+                elif not silent:
+                    self.output(message + "\n", "info")
                 return
             control = None
             try:
@@ -2404,11 +2430,17 @@ class DatabaseWorker(threading.Thread):
                 control = pymysql.connect(**control_options)
                 with control.cursor() as cur:
                     cur.execute(f"KILL QUERY {int(thread_id)}")
-                if not silent:
-                    self.output("Cancellation request sent to MySQL.\n", "info")
+                message = "Cancellation request sent to MySQL. Waiting for the active statement to stop."
+                if expected_request_id is not None:
+                    self.emit("workspace_query_cancel_result", expected_request_id, True, message)
+                elif not silent:
+                    self.output(message + "\n", "info")
             except Exception as exc:
-                if not silent:
-                    self.output(f"Could not cancel query: {fmt_error(exc)}\n", "error")
+                message = f"Could not cancel query: {fmt_error(exc)}"
+                if expected_request_id is not None:
+                    self.emit("workspace_query_cancel_result", expected_request_id, False, message)
+                elif not silent:
+                    self.output(message + "\n", "error")
             finally:
                 if control is not None:
                     try:
@@ -3183,6 +3215,14 @@ class MySQLIDLE:
                             workspace.update_execution_status(request_id, state, outcome)
                         except (tk.TclError, AttributeError):
                             pass
+                elif kind == "workspace_query_cancel_result":
+                    request_id, success, message = event[1], event[2], event[3]
+                    workspace = getattr(self, "_sql_workspace", None)
+                    if workspace is not None:
+                        try:
+                            workspace.update_cancel_status(request_id, success, message)
+                        except (tk.TclError, AttributeError):
+                            pass
                 elif kind == "connection_state":
                     connected, info, current_db, identifiers = event[1:]
                     self.connected = connected
@@ -3248,8 +3288,15 @@ class MySQLIDLE:
                 pass
         self._sql_workspace = SQLWorkspaceWindow(
             self.root, self.cfg, save_config, self.run_workspace_sql,
-            self.get_workspace_completion_context,
+            self.get_workspace_completion_context, self.cancel_workspace_sql,
         )
+
+    def cancel_workspace_sql(self, request_id):
+        """Cancel only the currently active SQL Workspace request, never another shell query."""
+        if self._closing or not isinstance(request_id, str) or not request_id:
+            return False
+        self.worker.request_cancel(silent=False, expected_request_id=request_id)
+        return True
 
     def get_workspace_completion_context(self):
         """Return a detached schema-completion snapshot safe for the Tk workspace."""

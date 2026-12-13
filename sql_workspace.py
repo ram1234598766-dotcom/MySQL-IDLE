@@ -790,12 +790,13 @@ def delete_sql_bookmark(bookmarks, name):
 class SQLWorkspaceWindow:
     """A separate tabbed SQL editor that submits through the app's guarded DB worker."""
 
-    def __init__(self, parent, config, save_config, run_sql, completion_provider=None):
+    def __init__(self, parent, config, save_config, run_sql, completion_provider=None, cancel_sql=None):
         self.parent = parent
         self.config = config
         self.save_config = save_config
         self.run_sql = run_sql
         self.completion_provider = completion_provider or (lambda: {})
+        self.cancel_sql = cancel_sql
         self._completion_popup = None
         self._completion_listbox = None
         self._completion_tab = None
@@ -828,6 +829,7 @@ class SQLWorkspaceWindow:
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
             ("Run Statement  (Alt+Enter)", self.run_statement_at_cursor, "run_statement_button"),
             ("Run Selection", self.run_selection, "run_selection_button"),
+            ("Cancel Query", self.cancel_current_query, "cancel_button"),
             ("Validate SQL", self.validate_current, "validate_button"),
             ("Complete  (Ctrl+Space)", self.show_completions, "completion_button"),
             ("Format", self.format_current, "format_button"),
@@ -1433,6 +1435,14 @@ class SQLWorkspaceWindow:
         if detail:
             label += f" · {detail}"
         self.execution_status.set(label)
+        cancel_button = getattr(self, "cancel_button", None)
+        if cancel_button is not None:
+            can_cancel = (
+                state == "Running"
+                and bool(tab.get("execution_request_id"))
+                and self.cancel_sql is not None
+            )
+            cancel_button.configure(state=tk.NORMAL if can_cancel else tk.DISABLED)
 
     def update_execution_status(self, request_id, state, outcome=None):
         """Apply a worker completion event only to the tab that submitted it."""
@@ -1458,6 +1468,59 @@ class SQLWorkspaceWindow:
                 self._display_execution_status(tab)
             return True
         return False
+
+    def update_cancel_status(self, request_id, success, message):
+        """Reflect the result of a request-scoped cancellation attempt."""
+        for tab in self.tabs:
+            if tab.get("execution_request_id") != request_id:
+                continue
+            if success:
+                tab["execution_state"] = "Cancelling"
+                tab["execution_detail"] = "MySQL interruption sent · awaiting worker"
+            elif tab.get("execution_state") == "Cancelling":
+                tab["execution_state"] = "Running"
+                tab["execution_detail"] = "cancellation not confirmed"
+            self.status.set(str(message or "Cancellation status updated."))
+            if tab is self._current_tab():
+                self._display_execution_status(tab)
+            return True
+        return False
+
+    def cancel_current_query(self):
+        """Ask MySQL to stop only the active statement owned by the selected tab."""
+        tab = self._current_tab()
+        request_id = tab.get("execution_request_id") if tab else None
+        if (
+            tab is None
+            or tab.get("execution_state") != "Running"
+            or not request_id
+            or self.cancel_sql is None
+        ):
+            self.status.set("There is no cancellable SQL Workspace statement running in this tab.")
+            return False
+        if not messagebox.askyesno(
+            "Cancel running SQL query?",
+            "Send a request-scoped KILL QUERY for the active statement?\n\n"
+            "Statements already completed are not undone. If autocommit is off, "
+            "review the transaction and roll it back if appropriate.",
+            icon="warning", parent=self.window,
+        ):
+            return False
+        tab["execution_state"] = "Cancelling"
+        tab["execution_detail"] = "requesting MySQL interruption"
+        self._display_execution_status(tab)
+        try:
+            accepted = self.cancel_sql(request_id)
+        except Exception as exc:
+            accepted = False
+            self.status.set(f"Could not request query cancellation: {exc}")
+        if accepted is False:
+            tab["execution_state"] = "Running"
+            tab["execution_detail"] = "cancellation request was not accepted"
+            self._display_execution_status(tab)
+            return False
+        self.status.set("Cancellation request submitted. Waiting for MySQL and the worker result.")
+        return True
 
     def _track_execution_submission(self, tab, submission):
         if isinstance(submission, str) and submission:
