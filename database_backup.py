@@ -51,7 +51,8 @@ def _write_insert(handle, write, database, table, columns, rows, connection):
 
 
 def write_database_backup(connection, database: str, destination, *,
-                           progress=None, max_bytes: int = MAX_BACKUP_BYTES):
+                           data_cursor_class=None, progress=None,
+                           max_bytes: int = MAX_BACKUP_BYTES):
     """Stream a database's table definitions and rows into an atomic SQL file.
 
     This is a logical backup for base tables and views. It deliberately emits no
@@ -128,7 +129,7 @@ def write_database_backup(connection, database: str, destination, *,
                 write(f"-- Table: {table}\n")
                 write(definition[1].rstrip(";") + ";\n")
 
-                with connection.cursor() as cursor:
+                with connection.cursor(data_cursor_class) as cursor:
                     cursor.execute(f"SELECT * FROM {database_sql}.{table_sql}")
                     if not cursor.description:
                         continue
