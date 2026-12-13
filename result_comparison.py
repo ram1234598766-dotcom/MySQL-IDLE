@@ -253,7 +253,9 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
                             append_detail("Changed", key_json, before_json, after_json, 1)
                         continue
 
-                    if selected_keys and ref_total and cur_total and (ref_total != 1 or cur_total != 1 or ref_variants != 1 or cur_variants != 1):
+                    reference_key_is_ambiguous = bool(ref_total) and (ref_total != 1 or ref_variants != 1)
+                    current_key_is_ambiguous = bool(cur_total) and (cur_total != 1 or cur_variants != 1)
+                    if selected_keys and (reference_key_is_ambiguous or current_key_is_ambiguous):
                         ambiguous_keys += 1
 
                     row_cursor = connection.execute(

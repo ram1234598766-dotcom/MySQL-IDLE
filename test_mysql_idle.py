@@ -515,6 +515,20 @@ class ResultComparisonTests(unittest.TestCase):
             self.assertEqual(report["removed"], 1)
             self.assertEqual(report["ambiguous_keys"], 1)
 
+    def test_duplicate_key_on_one_side_alone_is_reported_as_ambiguous(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_one_sided_ambiguous_key_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id", "value"], [["1", "A"], ["1", "B"]]
+            )
+            current = self._make_result(
+                root, "current.csv", ["id", "value"], [["2", "C"]]
+            )
+            report = compare_result_spools(reference, current, ["id"])
+            self.assertEqual(report["ambiguous_keys"], 1)
+            self.assertEqual(report["added"], 1)
+            self.assertEqual(report["removed"], 2)
+
     def test_schema_addition_is_reported_as_changed_for_a_unique_key(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_schema_compare_") as tmp:
             root = Path(tmp)
