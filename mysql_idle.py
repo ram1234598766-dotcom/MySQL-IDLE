@@ -3107,7 +3107,7 @@ class MySQLIDLE:
         ).pack(side=tk.LEFT, padx=(10, 0))
         tk.Label(
             self.beginner_guide_frame,
-            text="Connect to your database, explore its tables, then try a read-only example. "
+            text="Connect, choose a database, explore its tables, then try a read-only example. "
                  "Advanced tools remain available from the menus.",
             bg=colors["surface"], fg=colors["muted"],
             font=("Segoe UI", 9), anchor="w", justify=tk.LEFT,
@@ -5073,8 +5073,8 @@ class MySQLIDLE:
         """Show a concise guided introduction and starter SQL examples."""
         win = tk.Toplevel(self.root, bg="white", padx=18, pady=16)
         win.title("MySQL IDLE — Beginner's Guide")
-        win.geometry("720x600")
-        win.minsize(620, 480)
+        win.geometry("720x720")
+        win.minsize(620, 600)
         win.transient(self.root)
 
         tk.Label(
