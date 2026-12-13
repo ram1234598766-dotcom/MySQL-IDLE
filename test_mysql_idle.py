@@ -34,7 +34,7 @@ class GridClipboardTests(unittest.TestCase):
     def test_full_result_row_reader_returns_untruncated_quoted_and_unicode_values(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_full_cell_") as tmp:
             path = Path(tmp) / "result.csv"
-            expected = "start\\t" + ("long-value-" * 25) + "\\n東京, \"quoted\""
+            expected = "start\t" + ("long-value-" * 25) + "\n東京, \"quoted\""
             with path.open("w", newline="", encoding="utf-8-sig") as handle:
                 writer = csv.writer(handle)
                 writer.writerow(["id", "payload"])
