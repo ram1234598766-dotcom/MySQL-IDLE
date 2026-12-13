@@ -1,5 +1,6 @@
 """Tests for shared Windows/Android master-password storage."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
