@@ -39,6 +39,10 @@ def _escaped_value(connection, value) -> str:
     return escaped
 
 
+def _single_line(value):
+    return str(value).replace("\r", " ").replace("\n", " ")
+
+
 def _write_insert(handle, write, database, table, columns, rows, connection):
     if not rows:
         return
@@ -92,7 +96,7 @@ def write_database_backup(connection, database: str, destination, *,
                 bytes_written += encoded_size
 
             write("-- MySQL IDLE logical database backup\n")
-            write(f"-- Source database: {database}\n")
+            write(f"-- Source database: {_single_line(database)}\n")
             write(f"-- Exported at: {datetime.now(timezone.utc).isoformat()}\n")
             write("-- Includes base-table definitions, table data and views.\n")
             write("-- Does not include triggers, stored routines, scheduled events or users/grants.\n")
@@ -126,7 +130,7 @@ def write_database_backup(connection, database: str, destination, *,
                     definition = metadata.fetchone()
                 if not definition or len(definition) < 2 or not isinstance(definition[1], str):
                     raise DatabaseBackupError(f"MySQL did not return CREATE TABLE for {table!r}.")
-                write(f"-- Table: {table}\n")
+                write(f"-- Table: {_single_line(table)}\n")
                 write(definition[1].rstrip(";") + ";\n")
 
                 with connection.cursor() as metadata:
@@ -143,6 +147,16 @@ def write_database_backup(connection, database: str, destination, *,
                     if "generated" not in str(extra or "").casefold()
                 ]
                 if not columns:
+                    table_count += 1
+                    if progress:
+                        progress({
+                            "phase": "table_complete",
+                            "table": table,
+                            "table_index": index,
+                            "table_total": len(base_tables),
+                            "rows_exported": row_count,
+                        })
+                    write("\n")
                     continue
                 column_sql = ", ".join(quote_identifier(column) for column in columns)
                 with connection.cursor(data_cursor_class) as cursor:
@@ -208,7 +222,7 @@ def write_database_backup(connection, database: str, destination, *,
                     definition = metadata.fetchone()
                 if not definition or len(definition) < 2 or not isinstance(definition[1], str):
                     raise DatabaseBackupError(f"MySQL did not return CREATE VIEW for {view!r}.")
-                write(f"-- View: {view}\n")
+                write(f"-- View: {_single_line(view)}\n")
                 write(definition[1].rstrip(";") + ";\n\n")
                 view_count += 1
                 if progress:
