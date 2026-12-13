@@ -62,7 +62,7 @@ This release adds desktop logical database backup export, read-only schema compa
 ### Optional Android companion
 
 - Use a responsive SQL interface in the Android app, linked to the desktop-hosted companion.
-- Pair with the Windows master password and a temporary code shown on the desktop.
+- Pair with the Windows master password and a temporary code shown on the desktop. After pairing, the mobile page verifies the authenticated session-state endpoint before enabling the SQL workspace; use desktop and Android packages from the same release.
 - Verify the desktop HTTPS certificate by comparing its complete SHA-256 fingerprint before connecting; the native Android app remembers this public fingerprint and address until you explicitly forget the desktop.
 - Keep credentials and mobile query history session-only rather than saving them in persistent browser storage.
 - Use a dark or light theme, larger touch targets, and a mobile-oriented editor layout.

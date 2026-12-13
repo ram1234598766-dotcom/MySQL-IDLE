@@ -232,10 +232,11 @@ function updateHistoryControls(){const total=queryHistory.length;$('historyBackB
 function rememberQuery(sql){if(queryHistory[queryHistory.length-1]!==sql){queryHistory.push(sql);if(queryHistory.length>50)queryHistory.shift();}historyIndex=queryHistory.length;historyDraft='';updateHistoryControls();}
 function moveHistory(direction){if(!queryHistory.length)return;const input=$('sql');if(historyIndex===queryHistory.length)historyDraft=input.value;const next=Math.max(0,Math.min(queryHistory.length,historyIndex+direction));if(next===historyIndex)return;historyIndex=next;input.value=historyIndex===queryHistory.length?historyDraft:queryHistory[historyIndex];input.focus();input.setSelectionRange(input.value.length,input.value.length);updateHistoryControls();updateEditorMeta();}
 function clearQueryHistory(){queryHistory.length=0;historyIndex=0;historyDraft='';updateHistoryControls();}
-async function api(path,data,method='POST'){const headers={};if(method!=='GET')headers['Content-Type']='application/json';if(sessionToken)headers.Authorization='Bearer '+sessionToken;const response=await fetch(path,{method,headers,body:method==='GET'?undefined:JSON.stringify(data||{})});let json={};try{json=await response.json()}catch{}if(response.status===401){const message=json.error||'Pairing expired. Pair again.';clearSession();throw new Error(message)}if(!response.ok||json.ok===false)throw Object.assign(new Error(json.error||('Request failed ('+response.status+')')),json);return json;}
+async function api(path,data,method='POST'){const headers={};if(method!=='GET')headers['Content-Type']='application/json';if(sessionToken)headers.Authorization='Bearer '+sessionToken;const response=await fetch(path,{method,headers,body:method==='GET'?undefined:JSON.stringify(data||{})});let json={};try{json=await response.json()}catch{}if(response.status===401){const message=json.error||'Pairing expired. Pair again.';clearSession();throw Object.assign(new Error(message),{httpStatus:401,endpoint:path})}if(!response.ok||json.ok===false)throw Object.assign(new Error(json.error||('Request failed ('+response.status+')')),json,{httpStatus:response.status,endpoint:path});return json;}
+async function readSessionState(){try{return await api('/api/state',{},'GET')}catch(e){if(e.httpStatus===404||e.httpStatus===405){try{return await api('/api/status',{},'GET')}catch(f){if(f.httpStatus===404||f.httpStatus===405)throw new Error('The desktop companion does not expose its session-state API. Update MySQL IDLE on Windows, restart the desktop app, then start the mobile companion again.');throw f}}throw e}}
 $('passwordToggle').onclick=()=>{const reveal=$('password').type==='password';$('password').type=reveal?'text':'password';$('passwordToggle').textContent=reveal?'Hide':'Show';$('passwordToggle').setAttribute('aria-pressed',String(reveal));$('passwordToggle').setAttribute('aria-label',reveal?'Hide password':'Show password');};
 $('masterPasswordToggle').onclick=()=>{const reveal=$('masterPassword').type==='password';$('masterPassword').type=reveal?'text':'password';$('masterPasswordToggle').textContent=reveal?'Hide':'Show';$('masterPasswordToggle').setAttribute('aria-pressed',String(reveal));$('masterPasswordToggle').setAttribute('aria-label',reveal?'Hide master password':'Show master password');};
-$('pairBtn').onclick=async()=>{const btn=$('pairBtn');btn.disabled=true;try{const r=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('pairCode').value.trim(),masterPassword:$('masterPassword').value})});const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'Pairing failed');sessionToken=j.token;$('masterPassword').value='';$('pairCode').value='';showApp(true);status('dbStatus','Not connected');$('connectionBadge').textContent='Unlocked · not connected';status('pairStatus','Master password verified. Device paired.','good');updateActionStates();}catch(e){$('masterPassword').value='';status('pairStatus',e.message,'bad')}finally{btn.disabled=false}};
+$('pairBtn').onclick=async()=>{const btn=$('pairBtn');btn.disabled=true;try{const r=await fetch('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('pairCode').value.trim(),masterPassword:$('masterPassword').value})});const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'Pairing failed');sessionToken=j.token;const state=await readSessionState();$('masterPassword').value='';$('pairCode').value='';showApp(true);setConnectedState(!!state.connected);status('dbStatus',state.connected?'Connected to '+(state.serverVersion||'MySQL'):'Not connected',state.connected?'good':'');$('connectionBadge').textContent=state.connected?'Connected · '+(state.database||'no database'):'Unlocked · not connected';status('pairStatus','Master password verified. Device paired.','good');updateActionStates();}catch(e){sessionToken='';$('masterPassword').value='';status('pairStatus',e.message,'bad');showApp(false);updateActionStates()}finally{btn.disabled=false}};
 $('connectBtn').onclick=async()=>{const b=$('connectBtn');b.disabled=true;status('dbStatus','Connecting…');try{const r=await api('/api/connect',{host:$('host').value.trim(),port:$('port').value.trim(),user:$('user').value,password:$('password').value,database:$('database').value.trim(),autocommit:$('autocommit').checked,tlsVerify:$('tlsVerify').checked,sslCa:$('tlsCa').value.trim()});setConnectedState(true);lastResult=false;$('resultPanel').classList.add('hidden');$('resultTable').textContent='Run a query to see results.';status('dbStatus','Connected to '+r.serverVersion,'good');$('connectionBadge').textContent='Connected · '+(r.database||'no database');$('password').value='';updateActionStates();}catch(e){status('dbStatus',e.message+(connected?' The previous connection is still active.':''),'bad');}finally{b.disabled=false;updateActionStates()}};
 async function governedQuery(sql){try{return await api('/api/query',{sql})}catch(e){if(!e.approval_required||!e.approvalToken)throw e;const promptText='Feature Governance flagged '+(e.category||'high-impact')+' SQL ('+(e.risk||'high')+' risk).\n\n'+(e.reason||'This statement may cause significant changes.')+'\n\nApprove this exact statement once?';if(!window.confirm(promptText))throw new Error('Cancelled by Feature Governance.');return api('/api/query',{sql,approvalToken:e.approvalToken})}}
 $('explainBtn').onclick=async()=>{const sql=$('sql').value.trim();if(!sql){status('queryStatus','Enter a SELECT statement to explain first.');return}queryRunning=true;lastResult=false;updateActionStates();status('queryStatus','Generating estimated query plan…');try{const r=await api('/api/explain',{sql});const p=r.analysis||{},summary=p.summary||{};const rows=(p.tables||[]).map(t=>[t.table,t.access_type,t.key||'—',(t.rows??'—'),(t.filtered??'—')]);$('resultPanel').classList.remove('hidden');$('metrics').replaceChildren();[['Tables',summary.table_count||0],['Scans',summary.full_scan_count||0],['Est. rows',summary.estimated_rows||0],['Plan time',(r.elapsed||0).toFixed(3)+' s']].forEach(([k,v])=>{const span=document.createElement('span'),strong=document.createElement('strong');strong.textContent=k+': ';span.append(strong,document.createTextNode(String(v)));$('metrics').append(span)});renderTable(['Table','Access','Index','Est. rows','Filtered %'],rows);const warnings=p.warnings||[];status('queryStatus','Estimated plan ready; SELECT was not executed.'+(warnings.length?' '+warnings.join(' '):' No common scan/sort warning detected.'),warnings.length?'bad':'good')}catch(e){status('queryStatus',e.message,'bad')}finally{queryRunning=false;updateActionStates()}};
@@ -252,7 +253,7 @@ async function txn(action){try{const r=await api('/api/transaction',{action});st
 $('commitBtn').onclick=()=>txn('commit');$('rollbackBtn').onclick=()=>txn('rollback');
 $('disconnectBtn').onclick=async()=>{try{await api('/api/disconnect',{});setConnectedState(false);status('dbStatus','Disconnected');$('connectionBadge').textContent='Paired · not connected';lastResult=false;resultColumns=[];resultRows=[];$('resultFilter').value='';schemaCache=null;$('schemaPanel').classList.add('hidden');clearQueryHistory();$('sql').value='';updateActionStates();$('resultPanel').classList.add('hidden')}catch(e){status('dbStatus',e.message,'bad')}};
 $('clearBtn').onclick=()=>{$('sql').value='';historyIndex=queryHistory.length;historyDraft='';updateHistoryControls();updateEditorMeta();$('sql').focus()};$('historyBackBtn').onclick=()=>moveHistory(-1);$('historyForwardBtn').onclick=()=>moveHistory(1);$('insertTemplateBtn').onclick=()=>{const value=$('templateSelect').value;if(!value){status('queryStatus','Choose a template first.');return}const input=$('sql');input.value=(input.value.trim()?input.value+'\n':'')+value;input.focus();input.setSelectionRange(input.value.length,input.value.length);updateEditorMeta();status('queryStatus','Template inserted. Review it before running.','good')};$('sql').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('runBtn').click()}});
-updateHistoryControls();updateEditorMeta();if(sessionToken){api('/api/state',{},'GET').then(r=>{showApp(true);setConnectedState(!!r.connected);if(r.connected){$('connectionBadge').textContent='Connected · '+(r.database||'no database');status('dbStatus','Connected to '+r.serverVersion,'good')}else{$('connectionBadge').textContent='Paired · not connected'}updateActionStates()}).catch(()=>clearSession())}else{showApp(false);updateActionStates()}
+updateHistoryControls();updateEditorMeta();if(sessionToken){readSessionState().then(r=>{showApp(true);setConnectedState(!!r.connected);if(r.connected){$('connectionBadge').textContent='Connected · '+(r.database||'no database');status('dbStatus','Connected to '+(r.serverVersion||'MySQL'),'good')}else{$('connectionBadge').textContent='Paired · not connected'}updateActionStates()}).catch(e=>{clearSession();status('pairStatus',e.message,'bad')})}else{showApp(false);updateActionStates()}
 })();</script></body></html>'''
 
 
@@ -586,12 +587,29 @@ class MobileCompanionServer:
                         raise PermissionError("Mobile session expired. Pair this device again.")
                     return session
 
+            def _state(self, session):
+                """Return a stable session-state response for mobile clients."""
+                with session.lock:
+                    self._json(200, {
+                        "ok": True,
+                        "apiVersion": 1,
+                        "connected": session.conn is not None,
+                        "database": session.current_db or "",
+                        "serverVersion": session.server_version,
+                    })
+
             def do_GET(self):
                 if not self._host_allowed():
                     self._json(403, {"ok": False, "error": "Unrecognized Host header."})
                     return
                 path = urlparse(self.path).path
-                if path == "/":
+                if path == "/api/health":
+                    self._json(200, {
+                        "ok": True,
+                        "service": "mysql-idle-mobile-companion",
+                        "apiVersion": 1,
+                    })
+                elif path == "/":
                     nonce = secrets.token_urlsafe(18)
                     html = MOBILE_HTML.replace("<script>", f'<script nonce="{nonce}">', 1)
                     body = html.encode("utf-8")
@@ -602,12 +620,9 @@ class MobileCompanionServer:
                         self._schema(s)
                     except PermissionError as exc:
                         self._json(401, {"ok": False, "error": str(exc)})
-                elif path == "/api/state":
+                elif path in {"/api/state", "/api/status"}:
                     try:
-                        s = self._session()
-                        with s.lock:
-                            self._json(200, {"ok": True, "connected": s.conn is not None,
-                                "database": s.current_db or "", "serverVersion": s.server_version})
+                        self._state(self._session())
                     except PermissionError as exc:
                         self._json(401, {"ok": False, "error": str(exc)})
                 elif path == "/api/export":
@@ -660,7 +675,9 @@ class MobileCompanionServer:
                 except PermissionError as exc:
                     self._json(401, {"ok": False, "error": str(exc)})
                     return
-                if path == "/api/connect":
+                if path in {"/api/state", "/api/status"}:
+                    self._state(session)
+                elif path == "/api/connect":
                     self._connect(session, data)
                 elif path == "/api/query":
                     self._query(session, data)

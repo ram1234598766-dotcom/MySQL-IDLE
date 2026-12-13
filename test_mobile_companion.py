@@ -203,6 +203,9 @@ class MobileCompanionHTTPTests(unittest.TestCase):
             self.assertIn('id="schemaBtn"', body)
             self.assertIn("api('/api/explain',{sql})", body)
             self.assertIn("api('/api/schema',{},'GET')", body)
+            self.assertIn("async function readSessionState()", body)
+            self.assertIn("api('/api/status',{},'GET')", body)
+            self.assertIn("const state=await readSessionState()", body)
 
     def test_sql_format_endpoint_requires_pairing_and_preserves_literals(self):
         with self.assertRaises(HTTPError) as err:
@@ -296,6 +299,46 @@ class MobileCompanionHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(state["ok"])
         self.assertFalse(state["connected"])
+
+    def test_state_health_and_compatibility_routes(self):
+        status, health = self.request_json("/api/health", method="GET")
+        self.assertEqual(status, 200)
+        self.assertEqual(health, {
+            "ok": True,
+            "service": "mysql-idle-mobile-companion",
+            "apiVersion": 1,
+        })
+
+        token = self.pair()
+        for path, method in (("/api/state", "GET"), ("/api/state", "POST"),
+                              ("/api/status", "GET"), ("/api/status", "POST")):
+            with self.subTest(path=path, method=method):
+                status, state = self.request_json(path, token=token, method=method)
+                self.assertEqual(status, 200)
+                self.assertTrue(state["ok"])
+                self.assertEqual(state["apiVersion"], 1)
+                self.assertFalse(state["connected"])
+                self.assertEqual(state["database"], "")
+                self.assertEqual(state["serverVersion"], "")
+
+    def test_state_route_reports_connected_database_and_server_version(self):
+        original_connect = mobile_companion.pymysql.connect
+        mobile_companion.pymysql.connect = lambda **kwargs: FakeConnection()
+        token = self.pair()
+        try:
+            status, result = self.request_json("/api/connect", {
+                "host": "localhost", "port": 3306, "user": "tester",
+                "password": "not-persisted", "database": "demo",
+            }, token=token)
+            self.assertEqual(status, 200)
+            self.assertTrue(result["ok"])
+            status, state = self.request_json("/api/state", token=token, method="GET")
+            self.assertEqual(status, 200)
+            self.assertTrue(state["connected"])
+            self.assertEqual(state["database"], "demo")
+            self.assertEqual(state["serverVersion"], "8.0-test")
+        finally:
+            mobile_companion.pymysql.connect = original_connect
 
     def test_large_query_preview_is_bounded_and_full_csv_is_exportable(self):
         original_connect = mobile_companion.pymysql.connect
