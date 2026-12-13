@@ -339,6 +339,26 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn('path == "/api/schema"', mobile)
 
 
+    def test_sql_workspace_is_included_in_desktop_distribution(self):
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        module = (ROOT / "sql_workspace.py").read_text(encoding="utf-8")
+        self.assertIn("from sql_workspace import SQLWorkspaceWindow", desktop)
+        self.assertIn("def show_sql_workspace(self):", desktop)
+        self.assertIn("def run_workspace_sql(self,", desktop)
+        self.assertIn("Ctrl+Shift+N", desktop)
+        self.assertIn("Saved connection profiles", desktop)
+        self.assertIn("def _save_connection_profile(self):", desktop)
+        self.assertIn("self._preflight_statements(", desktop)
+        self.assertIn("not workspace.close_window()", desktop)
+        self.assertIn("return False", module)
+        self.assertIn("MAX_SQL_BOOKMARKS = 25", module)
+        self.assertIn("def sanitize_sql_bookmarks(value):", module)
+        self.assertIn('"sql_workspace"', metadata)
+        for filename in ("mysql_idle.spec", "mysql_idle_portable.spec"):
+            spec = (ROOT / filename).read_text(encoding="utf-8")
+            self.assertIn("'sql_workspace'", spec)
+
     def test_release_version_metadata_is_consistent(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
         metadata = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -346,14 +366,14 @@ class PackagingBrandingTests(unittest.TestCase):
         installer = (ROOT / "MySQLIDLE.iss").read_text(encoding="utf-8")
         android = (ROOT / "android-app" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "build-exe-apk.yml").read_text(encoding="utf-8")
-        self.assertIn('APP_VERSION = "3.3"', desktop)
-        self.assertIn('version = "3.3.0"', metadata)
-        self.assertIn('# MySQL IDLE 3.3', readme)
-        self.assertIn('MySQL IDLE 3.3 Build N', readme)
-        self.assertIn('#define MyAppVersion "3.3.0"', installer)
-        self.assertIn('versionName = ciBuildNumber?.let { "3.3.0+$it" } ?: "3.3.0"', android)
-        self.assertIn("v3.3.0-build.{0}", workflow)
-        self.assertIn("MySQL IDLE 3.3 Build", workflow)
+        self.assertIn('APP_VERSION = "3.4"', desktop)
+        self.assertIn('version = "3.4.0"', metadata)
+        self.assertIn('# MySQL IDLE 3.4', readme)
+        self.assertIn('MySQL IDLE 3.4 Build N', readme)
+        self.assertIn('#define MyAppVersion "3.4.0"', installer)
+        self.assertIn('versionName = ciBuildNumber?.let { "3.4.0+$it" } ?: "3.4.0"', android)
+        self.assertIn("v3.4.0-build.{0}", workflow)
+        self.assertIn("MySQL IDLE 3.4 Build", workflow)
 
 
 if __name__ == "__main__":
