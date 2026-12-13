@@ -371,6 +371,7 @@ This directory contains app settings, the master-password verifier and diagnosti
 
 - `settings.json` — connection preferences, up to 20 connection profiles (without passwords), and explicitly saved SQL bookmarks. Bookmarks are plain text; do not store secrets. The MySQL password is removed before settings are written.
 - `master_password.json` — the master-password verifier, not the master password in plaintext.
+- `mysql_credentials.enc` — the authenticated AES-256-GCM MySQL credential vault. Its key is derived from the master password; its contents are not stored in plaintext.
 - SQL Workspace tabs are held in memory until you explicitly save them as `.sql` files. They are not silently persisted in settings.
 - Database backup and migration `.sql` files are saved only to the location you choose. They are plain text and are not encrypted or copied into application settings.
 - `logs\` — diagnostic logs.
