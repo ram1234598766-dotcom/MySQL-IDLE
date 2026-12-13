@@ -490,6 +490,12 @@ def _derive_credentials_key(master_password: str, salt: bytes) -> bytes:
     )
 
 
+def create_mysql_credentials_key(master_password: str) -> tuple[bytes, bytes]:
+    """Create a fresh session key and salt after the master password is verified."""
+    salt = secrets.token_bytes(CREDENTIALS_SALT_BYTES)
+    return _derive_credentials_key(master_password, salt), salt
+
+
 def encrypt_mysql_credentials(
     master_password: str, credentials: Any
 ) -> tuple[dict[str, Any], bytes, bytes]:
@@ -568,9 +574,9 @@ def save_encrypted_mysql_credentials(
     try:
         if os.name != "nt":
             os.chmod(temp_path, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(record, stream, ensure_ascii=True, separators=(",", ":"))
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp_path, target)
