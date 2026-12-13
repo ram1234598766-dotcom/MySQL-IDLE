@@ -925,12 +925,8 @@ def sanitize_connection_profiles(value):
     return clean
 
 
-def normalize_experience_mode(value):
-    """Return a supported UI experience mode, defaulting safely to Beginner."""
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {"beginner", "developer"}:
-            return normalized
+def normalize_legacy_experience_preference(_value=None):
+    """Compatibility shim: MySQL IDLE now has one guided Beginner experience."""
     return "beginner"
 
 
@@ -943,7 +939,10 @@ def load_config():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 continue
-            data["experience_mode"] = normalize_experience_mode(data.get("experience_mode"))
+            # Older versions let users select a Developer layout. This release has
+            # one consistent guided workspace; discard that obsolete preference.
+            had_experience_preference = "experience_mode" in data
+            data.pop("experience_mode", None)
             # Profiles and bookmarks are bounded, normalized, and never contain
             # connection passwords. Bookmarks are user-saved plain SQL text.
             if "connection_profiles" in data:
@@ -981,7 +980,11 @@ def load_config():
                         candidate.unlink()
                     except OSError:
                         logging.warning("Migrated settings, but could not remove legacy settings file %s", candidate)
-            elif (had_persisted_history and not SAVE_HISTORY) or tls_preference_migrated:
+            elif (
+                (had_persisted_history and not SAVE_HISTORY)
+                or tls_preference_migrated
+                or had_experience_preference
+            ):
                 # Scrub old SQL history and migrate pre-versioned TLS preferences.
                 save_config(data)
             return data
@@ -993,7 +996,8 @@ def load_config():
 def save_config(cfg):
     """Write preferences atomically; defensively strip credentials before disk I/O."""
     safe_cfg = dict(cfg) if isinstance(cfg, dict) else {}
-    safe_cfg["experience_mode"] = normalize_experience_mode(safe_cfg.get("experience_mode"))
+    # Never persist the retired selectable-layout preference.
+    safe_cfg.pop("experience_mode", None)
     last = safe_cfg.get("last_connection")
     if isinstance(last, dict):
         last = dict(last)
@@ -2771,8 +2775,6 @@ class MySQLIDLE:
     def __init__(self, root):
         self.root = root
         self.cfg = load_config()
-        self.experience_mode = normalize_experience_mode(self.cfg.get("experience_mode"))
-        self.experience_mode_var = tk.StringVar(value=self.experience_mode)
         if not SAVE_HISTORY:
             self.cfg.pop("history", None)
 
@@ -2905,21 +2907,6 @@ class MySQLIDLE:
         view_m.add_command(label="Reset Zoom", accelerator="Ctrl+0", command=self.reset_zoom)
         bar.add_cascade(label="View", menu=view_m)
 
-        experience_m = tk.Menu(bar, tearoff=0)
-        experience_m.add_radiobutton(
-            label="Beginner experience",
-            variable=self.experience_mode_var,
-            value="beginner",
-            command=lambda: self.set_experience_mode("beginner"),
-        )
-        experience_m.add_radiobutton(
-            label="Developer experience",
-            variable=self.experience_mode_var,
-            value="developer",
-            command=lambda: self.set_experience_mode("developer"),
-        )
-        bar.add_cascade(label="Experience", menu=experience_m)
-
         opt_m = tk.Menu(bar, tearoff=0)
         opt_m.add_checkbutton(label="Auto-commit", variable=self.autocommit, command=self.toggle_autocommit)
         bar.add_cascade(label="Options", menu=opt_m)
@@ -2985,9 +2972,8 @@ class MySQLIDLE:
             header_meta, text="DESKTOP EDITION", bg=colors["header"], fg="#8FA4BC",
             font=("Segoe UI", 8, "bold"), anchor="e",
         ).pack(anchor="e", pady=(0, 2))
-        self.experience_mode_caption = tk.StringVar(value="")
         tk.Label(
-            header_meta, textvariable=self.experience_mode_caption,
+            header_meta, text="BEGINNER WORKSPACE",
             bg=colors["header"], fg="#DCE6F2",
             font=("Segoe UI", 8, "bold"), anchor="e",
         ).pack(anchor="e", pady=(0, 2))
@@ -3019,8 +3005,6 @@ class MySQLIDLE:
         navigation = tk.Frame(self.root, bg=colors["window"], padx=16, pady=11, bd=0)
         navigation.pack(side=tk.TOP, fill=tk.X)
         self.toolbar_frame = navigation
-        self.developer_toolbar = tk.Frame(navigation, bg=colors["window"], bd=0)
-        self.developer_toolbar.pack(side=tk.TOP, fill=tk.X)
 
         def quick_action(parent, text, command, primary=False):
             normal_bg, normal_fg = _toolbar_button_colors(primary=primary, hovered=False)
@@ -3045,49 +3029,6 @@ class MySQLIDLE:
                 lambda _event, widget=button, bg=normal_bg: widget.configure(bg=bg),
             )
             return button
-
-        def action_group(parent, title, actions):
-            card = tk.Frame(
-                parent, bg=colors["surface"], padx=10, pady=7,
-                highlightthickness=1, highlightbackground=colors["border"],
-                highlightcolor=colors["border"],
-            )
-            card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
-            tk.Label(
-                card, text=title, bg=colors["surface"], fg=colors["muted"],
-                font=("Segoe UI", 8, "bold"), anchor="w",
-            ).pack(side=tk.TOP, anchor="w", pady=(0, 5))
-            controls = tk.Frame(card, bg=colors["surface"], bd=0)
-            controls.pack(side=tk.TOP, fill=tk.X)
-            for index, (label, command, primary) in enumerate(actions):
-                quick_action(controls, label, command, primary=primary).pack(
-                    side=tk.LEFT, padx=(0 if index == 0 else 5, 0),
-                )
-            return card
-
-        first_row = tk.Frame(self.developer_toolbar, bg=colors["window"], bd=0)
-        first_row.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
-        action_group(first_row, "SESSION", (
-            ("Connect", self.connect_dialog, True),
-            ("Run SQL Script", self.run_script, False),
-            ("SQL Workspace", self.show_sql_workspace, False),
-        ))
-        action_group(first_row, "QUERY TOOLS", (
-            ("Format SQL", self.format_sql_input, False),
-            ("Explain SELECT", self.explain_current_query, False),
-        )).pack_configure(padx=(0, 0))
-
-        second_row = tk.Frame(self.developer_toolbar, bg=colors["window"], bd=0)
-        second_row.pack(side=tk.TOP, fill=tk.X)
-        action_group(second_row, "DATABASE", (
-            ("Database Dashboard", self.show_database_dashboard, False),
-            ("Schema Explorer", self.show_schema_explorer, False),
-            ("Result Grid", self.show_grid, False),
-        ))
-        action_group(second_row, "OPERATIONS", (
-            ("Feature Governance", self.show_feature_governance, False),
-            ("Mobile Companion", self.show_mobile_companion, False),
-        )).pack_configure(padx=(0, 0))
 
         self.beginner_guide_frame = tk.Frame(
             navigation, bg=colors["surface"], padx=14, pady=11,
@@ -3141,6 +3082,7 @@ class MySQLIDLE:
             font=("Segoe UI", 8), anchor="w", justify=tk.LEFT,
         )
         beginner_tip.pack(fill=tk.X, pady=(8, 0))
+        self.beginner_guide_frame.pack(side=tk.TOP, fill=tk.X)
 
         # A dedicated, quiet connection bar keeps detail visible without competing with the shell.
         status = tk.Frame(
@@ -3215,7 +3157,6 @@ class MySQLIDLE:
         self.context_menu.add_command(label="Format SQL Input", command=self.format_sql_input)
         self.context_menu.add_separator()
         self.context_menu.add_command(label="Clear Shell", command=self.clear_shell)
-        self.set_experience_mode(self.experience_mode, persist=False, announce=False)
 
     def bind_keys(self):
         t = self.text
@@ -3806,7 +3747,6 @@ class MySQLIDLE:
         self._sql_workspace = SQLWorkspaceWindow(
             self.root, self.cfg, save_config, self.run_workspace_sql,
             self.get_workspace_completion_context, self.cancel_workspace_sql,
-            experience_mode=self.experience_mode,
         )
 
     def cancel_workspace_sql(self, request_id):
@@ -5016,48 +4956,6 @@ class MySQLIDLE:
         if not self._closing:
             self.with_output(lambda: self.write("Android / Mobile Companion stopped; paired sessions were closed.\n", "info"))
 
-    def set_experience_mode(self, mode, *, persist=True, announce=True):
-        """Switch between the guided Beginner layout and the full Developer toolbar."""
-        selected = normalize_experience_mode(mode)
-        self.experience_mode = selected
-        self.experience_mode_var.set(selected)
-        if persist:
-            self.cfg["experience_mode"] = selected
-            try:
-                save_config(self.cfg)
-            except OSError as exc:
-                logging.exception("Could not save the experience-mode preference")
-                messagebox.showwarning(
-                    "Experience preference not saved",
-                    "The layout changed, but MySQL IDLE could not save this preference.\n\n"
-                    + str(exc),
-                    parent=self.root,
-                )
-
-        beginner_panel = getattr(self, "beginner_guide_frame", None)
-        developer_toolbar = getattr(self, "developer_toolbar", None)
-        if beginner_panel is not None and developer_toolbar is not None:
-            try:
-                beginner_panel.pack_forget()
-                developer_toolbar.pack_forget()
-                if selected == "beginner":
-                    beginner_panel.pack(side=tk.TOP, fill=tk.X)
-                else:
-                    developer_toolbar.pack(side=tk.TOP, fill=tk.X)
-            except tk.TclError:
-                pass
-
-        mode_caption = getattr(self, "experience_mode_caption", None)
-        if mode_caption is not None:
-            mode_caption.set("BEGINNER EXPERIENCE" if selected == "beginner" else "DEVELOPER EXPERIENCE")
-
-        if announce and hasattr(self, "hint_var"):
-            self.hint_var.set(
-                "Beginner experience enabled · guided steps and SQL examples are shown."
-                if selected == "beginner"
-                else "Developer experience enabled · full SQL and administration toolbar shown."
-            )
-
     def insert_beginner_query(self):
         """Insert a safe server-information SELECT without executing it automatically."""
         sample = (
@@ -5083,8 +4981,8 @@ class MySQLIDLE:
         ).pack(fill=tk.X)
         tk.Label(
             win,
-            text="You can learn the basics here and switch to Developer experience at any time. "
-                 "The advanced menus and security controls are never removed.",
+            text="Follow the steps below to connect, explore a database and write your first SQL query. "
+                 "Advanced tools and security controls remain available from the menus.",
             bg="white", fg="#64748B", wraplength=680, justify=tk.LEFT,
         ).pack(fill=tk.X, pady=(5, 14))
 
