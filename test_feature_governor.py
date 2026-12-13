@@ -51,6 +51,19 @@ class SQLClassificationTests(unittest.TestCase):
         )
         self.assertTrue(result["requires_confirmation"])
 
+    def test_nested_load_file_and_server_delay_functions_require_confirmation(self):
+        statements = (
+            "SELECT (SELECT LOAD_FILE('/etc/passwd')) AS payload",
+            "SELECT SLEEP(30)",
+            "SELECT BENCHMARK(1000000, SHA2('value', 256))",
+            "SELECT GET_LOCK('maintenance', 20)",
+        )
+        for sql in statements:
+            with self.subTest(sql=sql):
+                result = classify_sql(sql)
+                self.assertTrue(result["requires_confirmation"])
+                self.assertEqual(result["risk"], "high")
+
     def test_mysql_executable_comments_are_classified(self):
         result = classify_sql("/*!80000 DROP TABLE users */")
         self.assertTrue(result["requires_confirmation"])

@@ -194,8 +194,13 @@ def classify_sql(sql: str) -> dict[str, str | bool]:
         high_reasons.append("DDL can irreversibly change or remove database objects.")
     if "CALL" in top_level_words:
         high_reasons.append("Stored procedures may perform broad or privileged database changes.")
-    if "LOAD_FILE" in top_level_words:
-        high_reasons.append("LOAD_FILE can expose files from the database server to the query result.")
+    if "LOAD_FILE" in word_set:
+        high_reasons.append("LOAD_FILE can expose files from the database server to the query result, including from nested expressions.")
+    if any(
+        token in {"SLEEP", "BENCHMARK", "GET_LOCK"} and next_token == "("
+        for token, next_token in zip(tokens, tokens[1:])
+    ):
+        high_reasons.append("Server-delay or advisory-lock functions can consume resources or affect other sessions.")
     if "SET" in top_level_words and "PASSWORD" in top_level_words:
         high_reasons.append("Changing database account credentials is a high-impact security operation.")
     if "CHANGE" in top_level_words and top_level_words.intersection({"MASTER", "REPLICATION", "SOURCE"}):

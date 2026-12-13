@@ -35,7 +35,7 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 
 ## Features
 
-The mobile companion binds each bearer session to the LAN client IP that completed pairing. Query-result CSV exports neutralize spreadsheet formula-like text and enforce the configured export-size cap while streaming.
+The mobile companion binds each bearer session to the LAN client IP that completed pairing. Query-result CSV exports neutralize spreadsheet formula-like text and enforce the configured export-size cap while streaming. Feature Governance also requires explicit approval for nested server-file reads and resource-delay/advisory-lock functions such as LOAD_FILE, SLEEP, BENCHMARK, and GET_LOCK.
 
 The Database Dashboard provides a refreshable, read-only view of the active MySQL/MariaDB database: table and view counts, estimated row totals, data/index storage, largest tables, storage-engine distribution, server uptime, connection utilization, query counters, and read-only status. The same bounded dashboard data is available in the authenticated Android companion. Table row counts are explicitly estimates from information_schema; dashboard queries do not modify database data.
 
