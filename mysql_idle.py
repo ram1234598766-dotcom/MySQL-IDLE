@@ -22,11 +22,11 @@ For a single-file executable instead, use:
 
 Notes
 -----
-* No password is stored in this file. You type it in the Connect dialog.
+* Master passwords are stored only as salted verifiers. MySQL credentials are encrypted in a separate vault protected by the master password.
 * Host / port / user / database are remembered in the per-user settings file.
   SQL command history remains in memory by default and is not persisted. Set
   MYSQLIDLE_SAVE_HISTORY=1 before launch to opt into SQL history persistence.
-  Passwords are never saved.
+  The plain MySQL account password is never written to settings.json.
 * SQL runs on a dedicated worker thread so the window remains responsive.
 * Query results are streamed in batches to a temporary CSV file; only a small
   preview is retained in RAM. Temporary result files are removed on normal exit.
@@ -2737,6 +2737,9 @@ class MySQLIDLE:
         self.busy_count = 0
         self._closing = False
         self._persisted_connection = None
+        self._credential_vault_key = None
+        self._credential_vault_salt = None
+        self._pending_encrypted_credentials = None
         self.mobile_server = None
         self._mobile_stopping = False
 
@@ -3599,6 +3602,22 @@ class MySQLIDLE:
                         self.root.lift()
                         self.text.focus_set()
                     if connected:
+                        if self._pending_encrypted_credentials is not None:
+                            try:
+                                save_encrypted_mysql_credentials(
+                                    MYSQL_CREDENTIALS_PATH, self._pending_encrypted_credentials
+                                )
+                                self._pending_encrypted_credentials = None
+                                self.hint_var.set("MySQL connection saved securely for the next unlock.")
+                            except (OSError, TypeError, ValueError):
+                                logging.exception("Connected to MySQL, but could not save the encrypted credential vault")
+                                self._pending_encrypted_credentials = None
+                                messagebox.showwarning(
+                                    "Credentials not saved",
+                                    "The MySQL connection succeeded, but the encrypted credentials could not be saved. "
+                                    "You may need to enter the MySQL account password again next time.",
+                                    parent=self.root,
+                                )
                         saved = {
                             "host": info.get("host", "localhost"),
                             "port": info.get("port", 3306),
@@ -3617,6 +3636,8 @@ class MySQLIDLE:
                 elif kind == "task_done":
                     self.busy_count = max(0, self.busy_count - 1)
                     if self.busy_count == 0:
+                        if not self.connected:
+                            self._pending_encrypted_credentials = None
                         self.hint_var.set("")
                     else:
                         self.hint_var.set(f"{self.busy_count} tasks queued")
@@ -3733,7 +3754,7 @@ class MySQLIDLE:
             )
 
     def startup_authenticate(self):
-        """Run one-time connection setup or the returning-user master-only unlock."""
+        """Create the initial credential vault or unlock and reuse it on later launches."""
         try:
             password_record = load_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
@@ -3741,35 +3762,75 @@ class MySQLIDLE:
             messagebox.showerror(
                 "Master password unavailable",
                 "The master-password record could not be read. Startup is blocked; "
-                "the password will not be reset automatically.\n\n" + str(exc),
+                "the password will not be reset automatically.\\n\\n" + str(exc),
                 parent=self.root,
             )
             self.on_close()
             return False
 
         if password_record is None:
-            # First run: create/confirm the master password and configure the first
-            # database connection on the existing setup form.
+            # First run: create the master password and enter the MySQL login in
+            # the same setup window. The encrypted vault is committed only on success.
             self.connect_dialog()
             return self.master_authenticated
 
-        # Returning user: do not show or require any MySQL host, user, or account
-        # password fields until the user explicitly chooses File > Connect.
         dialog = MasterPasswordDialog(self.root, password_record)
         if not dialog.authenticated:
             self.on_close()
             return False
 
+        master_password = dialog.master_password
+        dialog.master_password = None
         self.master_authenticated = True
         self.startup_connect_pending = False
         self._startup_reveal_pending = False
         self._startup_retry_defaults = None
         self._pending_startup_connect_error = None
+
+        try:
+            # Establish a fresh session-only key for migration/manual-connect,
+            # then replace it with the existing vault key when a vault is present.
+            self._credential_vault_key, self._credential_vault_salt = (
+                create_mysql_credentials_key(master_password)
+            )
+            saved_credentials = load_encrypted_mysql_credentials(
+                MYSQL_CREDENTIALS_PATH, master_password
+            )
+        except (OSError, ValueError) as exc:
+            logging.exception("Could not unlock the saved MySQL credential vault")
+            self.root.deiconify()
+            self.root.lift()
+            self.update_status()
+            self.hint_var.set("Unlocked · saved MySQL credentials need attention")
+            messagebox.showwarning(
+                "Saved MySQL credentials unavailable",
+                "Your master password was accepted, but the saved MySQL credential vault "
+                "could not be read or authenticated. The workspace will open without a "
+                "database connection. Use File → Connect to enter the MySQL password again; "
+                "a successful connection will replace the damaged vault.\\n\\n" + str(exc),
+                parent=self.root,
+            )
+            self.text.focus_set()
+            return True
+        finally:
+            master_password = None
+
+        if saved_credentials is not None:
+            credentials, self._credential_vault_key, self._credential_vault_salt = saved_credentials
+            self._startup_retry_defaults = dict(credentials)
+            self._startup_reveal_pending = True
+            self.hint_var.set("Master password verified · connecting securely to MySQL…")
+            self.connect(**credentials)
+            return True
+
+        # Upgrade path for installations created before encrypted MySQL credential
+        # storage existed. Ask for the account password once; future launches use
+        # only the master password and this encrypted vault.
         self.root.deiconify()
         self.root.lift()
         self.update_status()
-        self.hint_var.set("Unlocked. Use File → Connect when you are ready to connect to MySQL.")
-        self.text.focus_set()
+        self.hint_var.set("One-time setup · enter the MySQL account password to enable automatic connection.")
+        self.connect_dialog(defaults_override=self.cfg.get("last_connection"))
         return True
 
     def connect_dialog(self, defaults_override=None):
@@ -3784,7 +3845,9 @@ class MySQLIDLE:
         initial_page = self.startup_connect_pending
         shell_was_hidden = not self.root.winfo_viewable()
         dialog = ConnectDialog(
-            self.root, defaults, require_master_password=initial_page
+            self.root, defaults, require_master_password=initial_page,
+            credential_key=self._credential_vault_key,
+            credential_salt=self._credential_vault_salt,
         )
         # The dialog may have explicitly saved or deleted a connection profile.
         # Reload the shared settings object so a later connection-state write or
@@ -3796,6 +3859,10 @@ class MySQLIDLE:
         if dialog.master_authenticated:
             self.master_authenticated = True
         if dialog.result:
+            if dialog.encrypted_credentials is not None:
+                self._pending_encrypted_credentials = dialog.encrypted_credentials
+                self._credential_vault_key = dialog.credential_key
+                self._credential_vault_salt = dialog.credential_salt
             # Master-password setup/verification occurs on this compact page. The
             # large SQL workspace stays withdrawn until the database server accepts
             # the connection, not merely until the form is submitted.
