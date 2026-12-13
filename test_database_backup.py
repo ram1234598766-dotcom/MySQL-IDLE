@@ -33,7 +33,7 @@ class FakeCursor:
         elif "information_schema.COLUMNS" in sql:
             self.rows = [("id", ""), ("name", ""), ("payload", "")]
         elif sql.startswith("SHOW CREATE TABLE"):
-            self.rows = [("users", "CREATE TABLE `users` (`id` int NOT NULL, `name` varchar(80))")]
+            self.rows = [("users", "CREATE TABLE `users` (`id` int NOT NULL, `name` varchar(80), `payload` blob)")]
         elif sql.startswith("SHOW CREATE VIEW"):
             self.rows = [("user_view", "CREATE VIEW `user_view` AS SELECT `id` FROM `users`")]
         elif sql.startswith("SELECT ") and " FROM `demo`.`users`" in sql:
