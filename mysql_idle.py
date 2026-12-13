@@ -1531,7 +1531,7 @@ class ConnectDialog(tk.Toplevel):
         ):
             return
         try:
-            credential_backup = backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
+            backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
             backup = backup_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
             logging.exception("Could not back up the master-password verifier")
@@ -1850,7 +1850,7 @@ class MasterPasswordDialog(tk.Toplevel):
         ):
             return
         try:
-            credential_backup = backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
+            backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
             backup = backup_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
             logging.exception("Could not back up the master-password verifier")
@@ -1915,7 +1915,11 @@ class DatabaseWorker(threading.Thread):
                 if kind == "shutdown":
                     break
                 if kind == "connect":
-                    self._connect(payload)
+                    try:
+                        self._connect(payload)
+                    except Exception:
+                        self.emit("connect_failed")
+                        raise
                 elif kind == "disconnect":
                     self._disconnect()
                 elif kind == "query":
@@ -2020,6 +2024,7 @@ class DatabaseWorker(threading.Thread):
         # A CA file is relevant only when certificate verification is explicitly
         # enabled. Ignore stale/optional CA paths in the default compatibility mode.
         if tls_verify and ssl_ca and not os.path.isfile(ssl_ca):
+            self.emit("connect_failed")
             self.output("MySQL CA certificate file was not found.\n", "error")
             return
         connection_options = {
@@ -2035,6 +2040,7 @@ class DatabaseWorker(threading.Thread):
         try:
             new_conn = pymysql.connect(**connection_options)
         except Exception as exc:
+            self.emit("connect_failed")
             self.output(fmt_error(exc) + "\n", "error")
             return
 
@@ -2055,6 +2061,7 @@ class DatabaseWorker(threading.Thread):
         }
         self.current_db = database
         self.identifiers = set()
+        self.emit("connect_success")
         self._emit_connection_state()
         self.output(f"Connected. Server version: {new_conn.get_server_info()}\n", "ok")
         self._refresh_state()
@@ -3622,6 +3629,26 @@ class MySQLIDLE:
                             workspace.update_cancel_status(request_id, success, message)
                         except (tk.TclError, AttributeError):
                             pass
+                elif kind == "connect_success":
+                    pending_credentials, self._pending_encrypted_credentials = (
+                        self._pending_encrypted_credentials, None
+                    )
+                    if pending_credentials is not None:
+                        try:
+                            save_encrypted_mysql_credentials(
+                                MYSQL_CREDENTIALS_PATH, pending_credentials
+                            )
+                            self.hint_var.set("MySQL connection saved securely for the next unlock.")
+                        except (OSError, TypeError, ValueError):
+                            logging.exception("Connected to MySQL, but could not save the encrypted credential vault")
+                            messagebox.showwarning(
+                                "Credentials not saved",
+                                "The MySQL connection succeeded, but the encrypted credentials could not be saved. "
+                                "You may need to enter the MySQL account password again next time.",
+                                parent=self.root,
+                            )
+                elif kind == "connect_failed":
+                    self._pending_encrypted_credentials = None
                 elif kind == "connection_state":
                     connected, info, current_db, identifiers = event[1:]
                     self.connected = connected
@@ -3636,22 +3663,6 @@ class MySQLIDLE:
                         self.root.lift()
                         self.text.focus_set()
                     if connected:
-                        if self._pending_encrypted_credentials is not None:
-                            try:
-                                save_encrypted_mysql_credentials(
-                                    MYSQL_CREDENTIALS_PATH, self._pending_encrypted_credentials
-                                )
-                                self._pending_encrypted_credentials = None
-                                self.hint_var.set("MySQL connection saved securely for the next unlock.")
-                            except (OSError, TypeError, ValueError):
-                                logging.exception("Connected to MySQL, but could not save the encrypted credential vault")
-                                self._pending_encrypted_credentials = None
-                                messagebox.showwarning(
-                                    "Credentials not saved",
-                                    "The MySQL connection succeeded, but the encrypted credentials could not be saved. "
-                                    "You may need to enter the MySQL account password again next time.",
-                                    parent=self.root,
-                                )
                         saved = {
                             "host": info.get("host", "localhost"),
                             "port": info.get("port", 3306),
