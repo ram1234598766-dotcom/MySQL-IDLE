@@ -736,8 +736,7 @@ class SQLWorkspaceWindow:
             editor.delete(selection[0], selection[1])
         before_cursor = editor.get("insert linestart", "insert")
         indent = sql_indent_for_newline(before_cursor)
-        editor.insert("insert", "
-" + indent)
+        editor.insert("insert", chr(10) + indent)
         editor.edit_modified(True)
         editor.see("insert")
         self._update_editor_stats(tab)

@@ -8,6 +8,10 @@ from sql_workspace import (
     sanitize_sql_bookmarks,
     sql_highlight_spans,
     upsert_sql_bookmark,
+    toggle_sql_line_comments,
+    adjust_sql_indentation,
+    sql_indent_for_newline,
+    find_matching_delimiter,
 )
 
 
