@@ -3794,6 +3794,7 @@ class MySQLIDLE:
         self._sql_workspace = SQLWorkspaceWindow(
             self.root, self.cfg, save_config, self.run_workspace_sql,
             self.get_workspace_completion_context, self.cancel_workspace_sql,
+            experience_mode=self.experience_mode,
         )
 
     def cancel_workspace_sql(self, request_id):
@@ -4068,6 +4069,14 @@ class MySQLIDLE:
         self._queue_job("disconnect")
 
     def update_status(self):
+        explore_button = getattr(self, "beginner_explore_button", None)
+        if explore_button is not None:
+            try:
+                explore_button.configure(
+                    state=tk.NORMAL if self.connected and bool(self.current_db) else tk.DISABLED
+                )
+            except tk.TclError:
+                pass
         indicator = getattr(self, "connection_indicator", None)
         state_var = getattr(self, "connection_state_var", None)
         if indicator is not None:
