@@ -100,7 +100,7 @@ def _read_side(connection, side, result, source_columns, output_columns, selecte
         csv.field_size_limit(previous_limit)
 
 
-def compare_result_spools(reference, current, key_columns=None, max_details=DEFAULT_DETAIL_LIMIT):
+def compare_result_spools(reference, current, key_columns=None, max_details=DEFAULT_DETAIL_LIMIT, details_csv_path=None):
     """Compare two complete result spools using a temporary disk-backed SQLite index.
 
     When key_columns is supplied, a one-row-to-one-row match on that key is
@@ -112,6 +112,7 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
         raise ValueError("Both comparison inputs must be result metadata objects.")
     if not isinstance(max_details, int) or max_details < 0:
         raise ValueError("The detail limit must be a non-negative integer.")
+    details_destination = Path(details_csv_path) if details_csv_path else None
 
     reference_columns = _validate_columns(reference.get("columns"), "reference")
     current_columns = _validate_columns(current.get("columns"), "current")
@@ -121,6 +122,11 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
         raise OSError("The saved comparison result is no longer available.")
     if not current_path or not os.path.isfile(os.fspath(current_path)):
         raise OSError("The current result spool is no longer available.")
+    if details_destination is not None:
+        destination_identity = os.path.normcase(os.path.realpath(os.fspath(details_destination)))
+        for source_path in (reference_path, current_path):
+            if destination_identity == os.path.normcase(os.path.realpath(os.fspath(source_path))):
+                raise ValueError("The comparison report destination must differ from both result spools.")
 
     ref_lookup = {name.casefold(): name for name in reference_columns}
     cur_lookup = {name.casefold(): name for name in current_columns}
@@ -149,12 +155,20 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
     ambiguous_keys = 0
     details = []
     detail_total = 0
+    details_temp_path = None
+    details_writer = None
+    details_handle = None
+    if details_destination is not None:
+        fd, details_temp_path = tempfile.mkstemp(
+            prefix=f".{details_destination.name}.",
+            suffix=".tmp",
+            dir=str(details_destination.parent),
+        )
+        os.close(fd)
 
     def append_detail(kind, key_json, before_json, after_json, count):
         nonlocal detail_total
         detail_total += 1
-        if len(details) >= max_details:
-            return
         key_values = json.loads(key_json) if key_json else []
         key_label = (
             json.dumps(dict(zip(selected_keys, key_values)), ensure_ascii=False)
@@ -170,15 +184,25 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
             json.dumps(dict(zip(output_columns, after_values)), ensure_ascii=False)
             if after_values is not None else ""
         )
-        details.append({
+        detail = {
             "change": kind,
             "key": key_label,
             "before": before,
             "after": after,
             "count": count,
-        })
+        }
+        if details_writer is not None:
+            details_writer.writerow([kind, key_label, before, after, count])
+        if len(details) < max_details:
+            details.append(detail)
 
-    with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_") as work:
+    try:
+        if details_temp_path is not None:
+            details_handle = open(details_temp_path, "w", newline="", encoding="utf-8-sig")
+            details_writer = csv.writer(details_handle)
+            details_writer.writerow(["Change", "Key", "Reference row", "Current row", "Count"])
+
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_") as work:
         database_path = str(Path(work) / "comparison.sqlite3")
         connection = sqlite3.connect(database_path)
         try:
@@ -255,21 +279,39 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
                         delta = new_count - old_count
                         added += delta
                         append_detail("Added", key_json, "", row_json, delta)
-        finally:
-            connection.close()
+            finally:
+                connection.close()
 
-    return {
-        "reference_rows": reference_count,
-        "current_rows": current_count,
-        "added": added,
-        "removed": removed,
-        "changed": changed,
-        "ambiguous_keys": ambiguous_keys,
-        "key_columns": selected_keys,
-        "reference_columns": reference_columns,
-        "current_columns": current_columns,
-        "added_columns": [name for name in current_columns if name.casefold() not in ref_lookup],
-        "removed_columns": [name for name in reference_columns if name.casefold() not in cur_lookup],
-        "details": details,
-        "details_truncated": max(0, detail_total - len(details)),
-    }
+        if details_handle is not None:
+            details_handle.flush()
+            os.fsync(details_handle.fileno())
+            details_handle.close()
+            details_handle = None
+            os.replace(details_temp_path, details_destination)
+            details_temp_path = None
+
+        return {
+            "reference_rows": reference_count,
+            "current_rows": current_count,
+            "added": added,
+            "removed": removed,
+            "changed": changed,
+            "ambiguous_keys": ambiguous_keys,
+            "key_columns": selected_keys,
+            "reference_columns": reference_columns,
+            "current_columns": current_columns,
+            "added_columns": [name for name in current_columns if name.casefold() not in ref_lookup],
+            "removed_columns": [name for name in reference_columns if name.casefold() not in cur_lookup],
+            "details": details,
+            "detail_groups": detail_total,
+            "details_truncated": max(0, detail_total - len(details)),
+            "details_path": str(details_destination) if details_destination is not None else None,
+        }
+    finally:
+        if details_handle is not None:
+            details_handle.close()
+        if details_temp_path is not None:
+            try:
+                os.unlink(details_temp_path)
+            except OSError:
+                pass
