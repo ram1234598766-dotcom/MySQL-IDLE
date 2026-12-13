@@ -77,7 +77,7 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
     PYMYSQL_IMPORT_ERROR = _pymysql_exc
 
 APP_NAME = "MySQL IDLE"
-APP_VERSION = "3.3"
+APP_VERSION = "3.4"
 
 
 def _resource_path(relative_path):
