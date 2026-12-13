@@ -3800,8 +3800,46 @@ class MySQLIDLE:
         self.hint_var.set(f"Queued {len(statements)} statement(s) from {str(tab_title)[:48]}")
         return request_id
 
+    def _reveal_startup_connection_recovery(self):
+        """Show the authenticated workspace when the startup retry UI cannot open."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+        except Exception:
+            logging.exception("Could not reveal the workspace after a startup connection failure")
+        try:
+            self.hint_var.set(
+                "Master password verified · MySQL connection failed. Use File → Connect to retry."
+            )
+        except Exception:
+            logging.exception("Could not update the startup connection recovery hint")
+        try:
+            self.update_status()
+        except Exception:
+            logging.exception("Could not refresh status in startup connection recovery mode")
+
+    def _open_startup_retry_connection_dialog(self, defaults):
+        """Guard the deferred connection dialog, which runs outside main startup handling."""
+        if self._closing:
+            return
+        try:
+            self.connect_dialog(defaults_override=defaults)
+        except Exception as exc:
+            logging.exception("Could not open the startup MySQL connection retry dialog")
+            self._reveal_startup_connection_recovery()
+            try:
+                messagebox.showerror(
+                    "Could not reopen MySQL connection",
+                    "Your master password is still verified and the workspace is available. "
+                    "Open File → Connect to retry the MySQL connection.\n\n"
+                    f"{type(exc).__name__}: {exc}",
+                    parent=self.root,
+                )
+            except Exception:
+                logging.exception("Could not display the MySQL connection retry recovery message")
+
     def _handle_startup_connection_failure(self):
-        """Keep startup on the compact connect dialog when a database connection fails."""
+        """Keep startup recoverable if the MySQL error dialog or retry scheduling fails."""
         if (
             self._closing
             or not self._startup_reveal_pending
@@ -3813,15 +3851,28 @@ class MySQLIDLE:
         retry_defaults = dict(self._startup_retry_defaults or {})
         self._pending_startup_connect_error = None
         self._startup_reveal_pending = False
-        messagebox.showerror(
-            "Could not connect to MySQL",
-            error_message or "The connection failed. Check the server details and try again.",
-            parent=self.root,
-        )
-        if not self._closing:
-            self.root.after_idle(
-                lambda defaults=retry_defaults: self.connect_dialog(defaults_override=defaults)
+        try:
+            messagebox.showerror(
+                "Could not connect to MySQL",
+                error_message or "The connection failed. Check the server details and try again.",
+                parent=self.root,
             )
+        except Exception:
+            # This handler runs from a later Tk callback, outside the guarded
+            # startup_authenticate call. A Tk dialog failure must not strand the
+            # already-authenticated user behind a withdrawn root window.
+            logging.exception("Could not display the startup MySQL connection error")
+            self._reveal_startup_connection_recovery()
+            return
+
+        if not self._closing:
+            try:
+                self.root.after_idle(
+                    lambda defaults=retry_defaults: self._open_startup_retry_connection_dialog(defaults)
+                )
+            except Exception:
+                logging.exception("Could not schedule the startup MySQL connection retry dialog")
+                self._reveal_startup_connection_recovery()
 
     def startup_authenticate(self):
         """Create the initial credential vault or unlock and reuse it on later launches."""
@@ -4729,15 +4780,43 @@ class MySQLIDLE:
         ttk.Button(actions, text="Preview 100 rows", command=preview_selected).pack(side=tk.RIGHT)
 
     def report_callback_exception(self, exc_type, exc_value, exc_traceback):
-        logging.error("Unhandled user-interface callback exception", exc_info=(exc_type, exc_value, exc_traceback))
+        """Log callback failures and recover an authenticated but hidden workspace."""
+        logging.error(
+            "Unhandled user-interface callback exception",
+            exc_info=(exc_type, exc_value, exc_traceback),
+        )
+
+        # Startup and authentication flows intentionally withdraw the shell while
+        # dialogs are active. Once the master password has been verified, never let
+        # an unrelated later Tk callback error leave the process hidden indefinitely.
+        if bool(getattr(self, "master_authenticated", False)):
+            try:
+                if not self.root.winfo_viewable():
+                    self.root.deiconify()
+                    self.root.lift()
+                    hint_var = getattr(self, "hint_var", None)
+                    if hint_var is not None:
+                        hint_var.set(
+                            "Master password verified · an interface error occurred. "
+                            "Your workspace is available."
+                        )
+                    update_status = getattr(self, "update_status", None)
+                    if callable(update_status):
+                        update_status()
+            except Exception:
+                logging.exception("Could not reveal the authenticated workspace after a UI callback error")
+
         try:
             messagebox.showerror(
                 f"{APP_NAME} encountered an error",
                 f"{exc_value}\n\nDetails were saved to the application log in:\n{LOG_DIR}",
                 parent=self.root,
             )
-        except tk.TclError:
-            pass
+        except Exception:
+            # Message-box backends can fail for reasons other than TclError (for
+            # example, a damaged Tk interpreter). Do not let the error reporter
+            # itself throw another uncaught callback exception.
+            logging.exception("Could not display the user-interface callback error dialog")
 
     def show_diagnostics(self):
         messagebox.showinfo(f"{APP_NAME} Environment Check", runtime_diagnostics(), parent=self.root)
@@ -5899,15 +5978,103 @@ class MySQLIDLE:
         self.root.destroy()
 
 
-def _show_startup_error(title, message):
+def _show_startup_error(title, message, *, parent=None):
+    """Show a fatal startup error without creating a second Tk root unnecessarily."""
+    temp_root = None
+    dialog_parent = parent
     try:
         import tkinter.messagebox as tk_messagebox
-        temp_root = tk.Tk()
-        temp_root.withdraw()
-        tk_messagebox.showerror(title, message, parent=temp_root)
-        temp_root.destroy()
+
+        if dialog_parent is None:
+            temp_root = tk.Tk()
+            temp_root.withdraw()
+            dialog_parent = temp_root
+
+        tk_messagebox.showerror(title, message, parent=dialog_parent)
     except Exception:
+        logging.exception("Could not display startup error dialog: %s", title)
         print(f"{title}: {message}", file=os.sys.stderr)
+    finally:
+        if temp_root is not None:
+            try:
+                temp_root.destroy()
+            except Exception:
+                logging.exception("Could not destroy temporary startup error root")
+
+
+def _run_startup_authentication(app, root):
+    """Keep Tk startup callback failures from stranding the app in a hidden process.
+
+    Before the master password is verified, offer a retry or a clean exit. Once the
+    master password has been verified, recover to the main workspace so the user can
+    retry the database connection manually. Never reset or rewrite either password
+    as part of this recovery path.
+    """
+    try:
+        return app.startup_authenticate()
+    except Exception as exc:
+        logging.exception("Unhandled exception during MySQL IDLE startup authentication")
+        detail = (
+            f"{type(exc).__name__}: {exc}\n\n"
+            f"Diagnostic log: {LOG_DIR / 'application.log'}"
+        )
+
+        if bool(getattr(app, "master_authenticated", False)):
+            # The authentication boundary has already been crossed. It is safe to
+            # reveal the workspace, even if automatic credential loading or
+            # reconnection failed; the user can retry from File -> Connect.
+            try:
+                root.deiconify()
+                root.lift()
+                hint_var = getattr(app, "hint_var", None)
+                if hint_var is not None:
+                    hint_var.set("Master password verified · startup recovery mode")
+                update_status = getattr(app, "update_status", None)
+                if callable(update_status):
+                    update_status()
+            except Exception:
+                logging.exception("Could not reveal the authenticated startup recovery workspace")
+            try:
+                messagebox.showerror(
+                    f"{APP_NAME} startup recovery",
+                    "Your master password was verified, but an unexpected startup step failed. "
+                    "The workspace has been opened so you can retry from File → Connect. "
+                    "No master-password or MySQL credential files were reset or deleted.\n\n"
+                    + detail,
+                    parent=root,
+                )
+            except Exception:
+                logging.exception("Could not display the startup recovery message")
+            return False
+
+        try:
+            retry = messagebox.askretrycancel(
+                f"{APP_NAME} could not finish starting",
+                "An unexpected error occurred before the master password was verified. "
+                "The workspace will remain locked. Retry startup or exit; saved credentials "
+                "will not be reset or changed.\n\n" + detail,
+                parent=root,
+            )
+        except Exception:
+            logging.exception("Could not display the startup retry dialog")
+            retry = False
+
+        if retry:
+            try:
+                root.after_idle(lambda: _run_startup_authentication(app, root))
+                return False
+            except Exception:
+                logging.exception("Could not schedule a startup retry")
+
+        try:
+            app.on_close()
+        except Exception:
+            logging.exception("Could not close MySQL IDLE after a startup failure")
+            try:
+                root.destroy()
+            except Exception:
+                logging.exception("Final Tk root destruction failed after startup error")
+        return False
 
 
 def main():
@@ -5916,24 +6083,35 @@ def main():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         pass
+
     try:
         setup_runtime_environment()
     except Exception as exc:
         _show_startup_error(
             f"{APP_NAME} startup problem",
-            f"The application could not prepare its per-user settings/log directory or temporary storage.\n\n{exc}\n\nTry running from a Windows account with a writable AppData folder.",
+            f"The application could not prepare its per-user settings/log directory or temporary storage.\\n\\n{exc}\\n\\nTry running from a Windows account with a writable AppData folder.",
         )
         return
+
     if pymysql is None:
         if PYMYSQL_IMPORT_ERROR is not None:
-            logging.error("PyMySQL could not be imported: %s", PYMYSQL_IMPORT_ERROR,
-                          exc_info=(type(PYMYSQL_IMPORT_ERROR), PYMYSQL_IMPORT_ERROR, PYMYSQL_IMPORT_ERROR.__traceback__))
+            logging.error(
+                "PyMySQL could not be imported: %s",
+                PYMYSQL_IMPORT_ERROR,
+                exc_info=(
+                    type(PYMYSQL_IMPORT_ERROR),
+                    PYMYSQL_IMPORT_ERROR,
+                    PYMYSQL_IMPORT_ERROR.__traceback__,
+                ),
+            )
         _show_startup_error(
             f"{APP_NAME} dependency missing",
-            "The MySQL driver could not be loaded. If you are running from source, open a terminal in the app folder and run:\n\npython -m pip install -r requirements.txt\n\nIf you are using the packaged EXE, reinstall the complete application folder from the official build package.",
+            "The MySQL driver could not be loaded. If you are running from source, open a terminal in the app folder and run:\\n\\npython -m pip install -r requirements.txt\\n\\nIf you are using the packaged EXE, reinstall the complete application folder from the official build package.",
         )
         return
+
     logging.info("Starting %s %s", APP_NAME, APP_VERSION)
+    root = None
     try:
         root = tk.Tk()
         root.withdraw()
@@ -5941,14 +6119,20 @@ def main():
         app = MySQLIDLE(root)
         # First run creates the master password and configures the initial DB
         # connection. Returning users see only the dedicated master-password unlock.
-        root.after_idle(app.startup_authenticate)
+        root.after_idle(lambda: _run_startup_authentication(app, root))
         root.mainloop()
     except Exception as exc:
         logging.exception("Fatal application startup/runtime error")
         _show_startup_error(
             f"{APP_NAME} could not start",
-            f"{exc}\n\nA diagnostic log was written to:\n{LOG_DIR / 'application.log'}",
+            f"{exc}\\n\\nA diagnostic log was written to:\\n{LOG_DIR / 'application.log'}",
+            parent=root,
         )
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                logging.exception("Could not clean up the root window after a fatal startup error")
 
 
 if __name__ == "__main__":
