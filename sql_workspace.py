@@ -1955,6 +1955,7 @@ class SQLWorkspaceWindow:
         return True
 
     def _dispose_tab(self, tab):
+        """Cancel editor callbacks and remove a tab after its save decision is resolved."""
         if self._completion_tab is tab:
             self._close_completion_popup()
         pending = tab.get("highlight_after_id")
@@ -1963,6 +1964,10 @@ class SQLWorkspaceWindow:
                 self.window.after_cancel(pending)
             except tk.TclError:
                 pass
+        try:
+            self.notebook.forget(tab["frame"])
+        except tk.TclError:
+            pass
         if tab in self.tabs:
             self.tabs.remove(tab)
         try:
