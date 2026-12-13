@@ -1690,7 +1690,7 @@ class ConnectDialog(tk.Toplevel):
 class MasterPasswordDialog(tk.Toplevel):
     """Dedicated returning-user unlock dialog; never requests database credentials."""
 
-    def __init__(self, parent, password_record):
+    def __init__(self, parent, password_record, *, require_mysql_password=False):
         super().__init__(parent, bg="white", padx=16, pady=14)
         self.title("Unlock MySQL IDLE")
         _apply_window_icon(self)
@@ -1698,9 +1698,13 @@ class MasterPasswordDialog(tk.Toplevel):
         self.password_record = password_record
         self.authenticated = False
         self.master_password = None
+        self.mysql_password_required = bool(require_mysql_password)
+        self.mysql_password = None
         self.attempts = 0
         self.password_var = tk.StringVar()
+        self.mysql_password_var = tk.StringVar()
         self.password_entry = None
+        self.mysql_password_entry = None
 
         header = tk.Frame(self, bg="#0B182A", padx=14, pady=12)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
@@ -1748,19 +1752,45 @@ class MasterPasswordDialog(tk.Toplevel):
             ),
         ).pack(side=tk.LEFT, padx=(8, 0))
 
-        tk.Label(
-            self,
-            text="This unlocks the desktop app only. Connect to MySQL after the workspace opens.",
-            bg="white", fg="#64748B", wraplength=400, justify=tk.LEFT,
-        ).grid(row=3, column=0, sticky="w", pady=(8, 10))
+        if self.mysql_password_required:
+            tk.Label(
+                self, text="MySQL account password", bg="white", fg="#172033",
+                font=("Segoe UI", 10, "bold"), anchor="w",
+            ).grid(row=3, column=0, sticky="w", pady=(10, 5))
+            mysql_row = ttk.Frame(self)
+            mysql_row.grid(row=4, column=0, sticky="ew")
+            self.mysql_password_entry = ttk.Entry(
+                mysql_row, textvariable=self.mysql_password_var, width=36, show="*"
+            )
+            self.mysql_password_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            mysql_visible = tk.BooleanVar(value=False)
+            ttk.Checkbutton(
+                mysql_row, text="Show", variable=mysql_visible,
+                command=lambda: self.mysql_password_entry.configure(
+                    show="" if mysql_visible.get() else "*"
+                ),
+            ).pack(side=tk.LEFT, padx=(8, 0))
+            tk.Label(
+                self,
+                text="One-time setup: this MySQL password will be encrypted with your master password after a successful connection.",
+                bg="white", fg="#64748B", wraplength=400, justify=tk.LEFT,
+            ).grid(row=5, column=0, sticky="w", pady=(8, 10))
+            reset_row = 6
+        else:
+            tk.Label(
+                self,
+                text="This unlocks the desktop app and decrypts your saved MySQL login.",
+                bg="white", fg="#64748B", wraplength=400, justify=tk.LEFT,
+            ).grid(row=3, column=0, sticky="w", pady=(8, 10))
+            reset_row = 4
 
         ttk.Button(
             self, text="Forgot master password? Reset local access",
             command=self._reset_master_password,
-        ).grid(row=4, column=0, sticky="w", pady=(0, 10))
+        ).grid(row=reset_row, column=0, sticky="w", pady=(0, 10))
 
         buttons = ttk.Frame(self)
-        buttons.grid(row=5, column=0, sticky="e")
+        buttons.grid(row=reset_row + 1, column=0, sticky="e")
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(8, 0))
         ttk.Button(buttons, text="Unlock", command=self.unlock).pack(side=tk.RIGHT)
 
@@ -1781,7 +1811,11 @@ class MasterPasswordDialog(tk.Toplevel):
         if verify_password(candidate, self.password_record):
             self.authenticated = True
             self.master_password = candidate
+            self.mysql_password = (
+                self.mysql_password_var.get() if self.mysql_password_required else None
+            )
             self.password_var.set("")
+            self.mysql_password_var.set("")
             self.destroy()
             return
 
@@ -3774,7 +3808,10 @@ class MySQLIDLE:
             self.connect_dialog()
             return self.master_authenticated
 
-        dialog = MasterPasswordDialog(self.root, password_record)
+        dialog = MasterPasswordDialog(
+            self.root, password_record,
+            require_mysql_password=not MYSQL_CREDENTIALS_PATH.is_file(),
+        )
         if not dialog.authenticated:
             self.on_close()
             return False
@@ -3823,14 +3860,53 @@ class MySQLIDLE:
             self.connect(**credentials)
             return True
 
-        # Upgrade path for installations created before encrypted MySQL credential
-        # storage existed. Ask for the account password once; future launches use
-        # only the master password and this encrypted vault.
+        # One-time migration for installations whose master verifier predates
+        # the encrypted credential vault. The unlock window collected the MySQL
+        # password alongside the master password, so it is not requested twice.
+        defaults = {
+            "host": "localhost", "port": 3306, "user": "root",
+            "database": "", "ssl_ca": "",
+            "tls_verify": DEFAULT_MYSQL_TLS_VERIFY,
+        }
+        defaults.update(self.cfg.get("last_connection", {}))
+        one_time_mysql_password = dialog.mysql_password
+        dialog.mysql_password = None
+        defaults["password"] = one_time_mysql_password or ""
+
+        if defaults.get("user") and one_time_mysql_password is not None:
+            credentials = {
+                "host": str(defaults.get("host") or "localhost"),
+                "port": int(defaults.get("port") or 3306),
+                "user": str(defaults.get("user") or ""),
+                "password": one_time_mysql_password,
+                "database": str(defaults.get("database") or ""),
+                "ssl_ca": str(defaults.get("ssl_ca") or ""),
+                "tls_verify": bool(defaults.get("tls_verify", DEFAULT_MYSQL_TLS_VERIFY)),
+            }
+            try:
+                self._pending_encrypted_credentials = encrypt_mysql_credentials_with_key(
+                    self._credential_vault_key, self._credential_vault_salt, credentials
+                )
+            except (TypeError, ValueError):
+                logging.exception("Could not prepare the encrypted MySQL credential vault")
+                self._pending_encrypted_credentials = None
+            if self._pending_encrypted_credentials is not None:
+                self._startup_retry_defaults = dict(credentials)
+                self._startup_reveal_pending = True
+                self.hint_var.set("Master password verified · connecting to MySQL and saving the encrypted login…")
+                self.connect(**credentials)
+                one_time_mysql_password = None
+                return True
+
+        # If this installation has no usable saved username yet, ask for the
+        # remaining server details and prefill the password from the unlock step.
+        defaults["password"] = str(defaults.get("password") or "")
+        one_time_mysql_password = None
         self.root.deiconify()
         self.root.lift()
         self.update_status()
-        self.hint_var.set("One-time setup · enter the MySQL account password to enable automatic connection.")
-        self.connect_dialog(defaults_override=self.cfg.get("last_connection"))
+        self.hint_var.set("One-time setup · complete the MySQL connection details.")
+        self.connect_dialog(defaults_override=defaults)
         return True
 
     def connect_dialog(self, defaults_override=None):
