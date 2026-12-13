@@ -212,7 +212,6 @@ def write_database_backup(connection, database: str, destination, *,
                                 or pending_bytes + size > MAX_INSERT_BATCH_BYTES
                             ):
                                 row_count += len(pending)
-                        row_count += len(pending)
                                 _write_insert(write, database, table, columns, pending)
                                 pending = []
                                 pending_bytes = 0
@@ -227,6 +226,7 @@ def write_database_backup(connection, database: str, destination, *,
                                 "rows_exported": row_count + len(pending),
                             })
                     if pending:
+                        row_count += len(pending)
                         _write_insert(write, database, table, columns, pending)
                 table_count += 1
                 if progress:
