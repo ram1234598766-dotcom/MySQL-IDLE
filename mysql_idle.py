@@ -58,6 +58,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from sql_formatter import format_sql
 from sql_workspace import SQLWorkspaceWindow, sanitize_sql_bookmarks
 from database_backup import write_database_backup
+from result_comparison import compare_result_spools
 from database_tools import (
     MAX_COMPARE_TABLES, MAX_COMPARE_COLUMNS, SchemaComparisonError,
     build_schema_comparison, quote_identifier as quote_schema_identifier,
@@ -1386,6 +1387,11 @@ class DatabaseWorker(threading.Thread):
                     self._backup_database(payload)
                 elif kind == "schema_compare":
                     self._compare_schemas(payload)
+                elif kind == "compare_results":
+                    report = compare_result_spools(
+                        payload["reference"], payload["current"], payload.get("key_columns")
+                    )
+                    self.emit("result_comparison", report)
             except Exception as exc:
                 logging.exception("Database worker operation %s failed", kind)
                 self.output(fmt_error(exc) + "\n", "error")
@@ -2033,6 +2039,7 @@ class MySQLIDLE:
         self.identifiers = set()      # database / table / column names for Tab completion
         self.pending = ""             # unfinished multi-line statement
         self.last_result = None       # {columns, row_count, path}; result rows are spooled to disk
+        self.comparison_snapshot = None  # session-only copy of one result spool
         self.busy_count = 0
         self._closing = False
         self._persisted_connection = None
@@ -2094,6 +2101,21 @@ class MySQLIDLE:
         edit_m.add_separator()
         edit_m.add_command(label="Clear Shell", accelerator="Ctrl+L", command=self.clear_shell)
         bar.add_cascade(label="Edit", menu=edit_m)
+
+        results_m = tk.Menu(bar, tearoff=0)
+        results_m.add_command(
+            label="Keep Current Result for Comparison",
+            command=self.keep_result_for_comparison,
+        )
+        results_m.add_command(
+            label="Compare Current Result with Snapshot...",
+            command=self.compare_results,
+        )
+        results_m.add_command(
+            label="Clear Comparison Snapshot",
+            command=self.clear_comparison_snapshot,
+        )
+        bar.add_cascade(label="Results", menu=results_m)
 
         db_m = tk.Menu(bar, tearoff=0)
         db_m.add_command(label="Show Databases", command=lambda: self.inject("SHOW DATABASES;"))
@@ -2725,6 +2747,8 @@ class MySQLIDLE:
                     self.with_output(
                         lambda: self.show_result(columns, preview, row_count, elapsed)
                     )
+                elif kind == "result_comparison":
+                    self.show_result_comparison_report(event[1])
                 elif kind == "connection_state":
                     connected, info, current_db, identifiers = event[1:]
                     self.connected = connected
@@ -3807,6 +3831,278 @@ class MySQLIDLE:
                 Path(path).write_text(self.text.get("1.0", "end-1c"), encoding="utf-8")
             except Exception as exc:
                 messagebox.showerror("Cannot save", str(exc), parent=self.root)
+
+
+    def keep_result_for_comparison(self):
+        """Keep a session-only copy of the current result spool as a baseline."""
+        if self.busy_count:
+            messagebox.showinfo(
+                "Result comparison",
+                "Wait for the current background task to finish before changing the comparison snapshot.",
+                parent=self.root,
+            )
+            return
+        if not self.last_result:
+            messagebox.showinfo(
+                "Result comparison", "Run a SELECT query first.", parent=self.root
+            )
+            return
+        result = dict(self.last_result)
+        if not os.path.isfile(result.get("path", "")):
+            messagebox.showerror(
+                "Result comparison", "The current result spool is no longer available.",
+                parent=self.root,
+            )
+            return
+        snapshot_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix="comparison_reference_", suffix=".csv",
+                dir=self.worker._temp_dir.name, delete=False,
+            ) as handle:
+                snapshot_path = handle.name
+            shutil.copyfile(result["path"], snapshot_path)
+        except OSError as exc:
+            if snapshot_path:
+                try:
+                    os.unlink(snapshot_path)
+                except OSError:
+                    pass
+            messagebox.showerror(
+                "Result comparison", f"Could not preserve this result: {exc}",
+                parent=self.root,
+            )
+            return
+
+        previous = self.comparison_snapshot
+        self.comparison_snapshot = {
+            "columns": list(result["columns"]),
+            "row_count": result["row_count"],
+            "path": snapshot_path,
+        }
+        if previous and previous.get("path"):
+            try:
+                os.unlink(previous["path"])
+            except OSError:
+                pass
+        self.hint_var.set(
+            f"Comparison snapshot saved · {result['row_count']:,} row(s)"
+        )
+
+    def clear_comparison_snapshot(self):
+        if self.busy_count:
+            messagebox.showinfo(
+                "Result comparison",
+                "Wait for the current background task to finish before clearing the comparison snapshot.",
+                parent=self.root,
+            )
+            return
+        previous = self.comparison_snapshot
+        if not previous:
+            self.hint_var.set("No comparison snapshot is saved.")
+            return
+        self.comparison_snapshot = None
+        if previous.get("path"):
+            try:
+                os.unlink(previous["path"])
+            except OSError:
+                pass
+        self.hint_var.set("Comparison snapshot cleared.")
+
+    def compare_results(self):
+        """Compare the current result with the session snapshot on the worker thread."""
+        if self.busy_count:
+            messagebox.showinfo(
+                "Result comparison",
+                "Wait for the current background task to finish before comparing results.",
+                parent=self.root,
+            )
+            return
+        if not self.comparison_snapshot:
+            messagebox.showinfo(
+                "Result comparison",
+                "No comparison snapshot is saved. Run a query, then choose Results → Keep Current Result for Comparison.",
+                parent=self.root,
+            )
+            return
+        if not self.last_result:
+            messagebox.showinfo(
+                "Result comparison", "Run the current query before comparing results.",
+                parent=self.root,
+            )
+            return
+
+        reference = dict(self.comparison_snapshot)
+        current = dict(self.last_result)
+        if not os.path.isfile(reference.get("path", "")) or not os.path.isfile(current.get("path", "")):
+            messagebox.showerror(
+                "Result comparison", "One of the result files is no longer available.",
+                parent=self.root,
+            )
+            return
+
+        current_names = {}
+        for name in current.get("columns", []):
+            current_names.setdefault(str(name).casefold(), []).append(str(name))
+        common_keys = [
+            str(name) for name in reference.get("columns", [])
+            if len(current_names.get(str(name).casefold(), [])) == 1
+            and sum(1 for candidate in reference.get("columns", [])
+                    if str(candidate).casefold() == str(name).casefold()) == 1
+            and str(name).casefold() in current_names
+        ]
+
+        picker = tk.Toplevel(self.root)
+        picker.title("Compare SQL Results")
+        picker.transient(self.root)
+        picker.resizable(True, True)
+        picker.geometry("470x430")
+        outer = ttk.Frame(picker, padding=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            outer,
+            text="Choose stable key columns (optional)",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            outer,
+            text=(
+                "Select one or more columns that uniquely identify a row in both results. "
+                "A one-to-one match with different values is reported as Changed. "
+                "With no key selected, rows are compared by exact content and duplicate count."
+            ),
+            wraplength=425,
+            justify=tk.LEFT,
+        ).pack(anchor="w", pady=(6, 10))
+        key_frame = ttk.Frame(outer)
+        key_frame.pack(fill=tk.BOTH, expand=True)
+        key_list = tk.Listbox(
+            key_frame, selectmode=tk.EXTENDED, exportselection=False, height=12
+        )
+        key_scroll = ttk.Scrollbar(key_frame, orient=tk.VERTICAL, command=key_list.yview)
+        key_list.configure(yscrollcommand=key_scroll.set)
+        key_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        key_list.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        for name in common_keys:
+            key_list.insert(tk.END, name)
+        if not common_keys:
+            key_list.insert(tk.END, "(No unambiguous common columns)")
+            key_list.configure(state=tk.DISABLED)
+        ttk.Label(
+            outer,
+            text="Values are compared using the result spool text representation.",
+            foreground="#64748B",
+        ).pack(anchor="w", pady=(8, 0))
+
+        actions = ttk.Frame(outer)
+        actions.pack(fill=tk.X, pady=(12, 0))
+
+        def start_comparison():
+            selected = [key_list.get(index) for index in key_list.curselection()]
+            picker.destroy()
+            self.hint_var.set("Comparing complete result sets in the background...")
+            self._queue_job(
+                "compare_results",
+                {
+                    "reference": reference,
+                    "current": current,
+                    "key_columns": selected,
+                },
+            )
+
+        ttk.Button(actions, text="Compare", command=start_comparison).pack(side=tk.RIGHT)
+        ttk.Button(actions, text="Cancel", command=picker.destroy).pack(side=tk.RIGHT, padx=(0, 8))
+        picker.protocol("WM_DELETE_WINDOW", picker.destroy)
+        picker.grab_set()
+        picker.wait_window()
+
+    def show_result_comparison_report(self, report):
+        """Display the bounded detail report produced by the disk-backed comparator."""
+        win = tk.Toplevel(self.root, bg="white")
+        win.title("SQL Result Comparison")
+        win.geometry("1120x650")
+        win.minsize(780, 460)
+        outer = ttk.Frame(win, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            outer,
+            text=(
+                f"Reference: {report['reference_rows']:,} row(s)    "
+                f"Current: {report['current_rows']:,} row(s)"
+            ),
+            font=("Segoe UI", 10, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            outer,
+            text=(
+                f"Added: {report['added']:,}    "
+                f"Removed: {report['removed']:,}    "
+                f"Changed: {report['changed']:,}"
+            ),
+            font=("Segoe UI", 11, "bold"),
+        ).pack(anchor="w", pady=(6, 3))
+
+        notes = []
+        if report["key_columns"]:
+            notes.append("Key: " + ", ".join(report["key_columns"]))
+        else:
+            notes.append("Exact-row comparison (no key selected)")
+        if report["ambiguous_keys"]:
+            notes.append(
+                f"{report['ambiguous_keys']:,} non-unique key(s) were compared by exact row contents"
+            )
+        if report["added_columns"]:
+            notes.append("Columns added: " + ", ".join(report["added_columns"]))
+        if report["removed_columns"]:
+            notes.append("Columns removed: " + ", ".join(report["removed_columns"]))
+        ttk.Label(
+            outer, text=" · ".join(notes), foreground="#64748B",
+            wraplength=1080, justify=tk.LEFT,
+        ).pack(anchor="w", pady=(0, 9))
+
+        table_frame = ttk.Frame(outer)
+        table_frame.pack(fill=tk.BOTH, expand=True)
+        columns = ("change", "key", "before", "after", "count")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=18)
+        tree.heading("change", text="Change")
+        tree.heading("key", text="Key")
+        tree.heading("before", text="Reference row")
+        tree.heading("after", text="Current row")
+        tree.heading("count", text="Rows")
+        tree.column("change", width=95, minwidth=85, stretch=False)
+        tree.column("key", width=210, minwidth=140, stretch=False)
+        tree.column("before", width=320, minwidth=180, stretch=True)
+        tree.column("after", width=320, minwidth=180, stretch=True)
+        tree.column("count", width=70, minwidth=60, anchor=tk.E, stretch=False)
+        ys = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=tree.yview)
+        xs = ttk.Scrollbar(table_frame, orient=tk.HORIZONTAL, command=tree.xview)
+        tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        ys.pack(side=tk.RIGHT, fill=tk.Y)
+        xs.pack(side=tk.BOTTOM, fill=tk.X)
+        tree.pack(fill=tk.BOTH, expand=True)
+
+        for item in report["details"]:
+            tree.insert(
+                "", tk.END,
+                values=(
+                    item["change"], item["key"][:360],
+                    item["before"][:800], item["after"][:800], item["count"],
+                ),
+            )
+        if report["details_truncated"]:
+            footer = (
+                f"Showing the first {len(report['details']):,} differences; "
+                f"{report['details_truncated']:,} additional difference group(s) omitted from this window."
+            )
+        elif not report["details"]:
+            footer = "No row differences found."
+        else:
+            footer = f"Showing {len(report['details']):,} difference group(s)."
+        ttk.Label(
+            outer, text=footer, foreground="#64748B"
+        ).pack(anchor="w", pady=(8, 0))
+        ttk.Button(outer, text="Close", command=win.destroy).pack(anchor="e", pady=(8, 0))
 
     def save_csv(self):
         if not self.last_result:
