@@ -1674,7 +1674,7 @@ class ConnectDialog(tk.Toplevel):
             messagebox.showerror(
                 "Could not protect MySQL credentials",
                 "The MySQL login could not be encrypted for secure reuse. "
-                "The connection was not started.\\n\\n" + str(exc),
+                "The connection was not started.\n\n" + str(exc),
                 parent=self,
             )
             return
@@ -2061,8 +2061,8 @@ class DatabaseWorker(threading.Thread):
         }
         self.current_db = database
         self.identifiers = set()
-        self.emit("connect_success")
         self._emit_connection_state()
+        self.emit("connect_success")
         self.output(f"Connected. Server version: {new_conn.get_server_info()}\n", "ok")
         self._refresh_state()
 
@@ -3855,7 +3855,7 @@ class MySQLIDLE:
                 "Your master password was accepted, but the saved MySQL credential vault "
                 "could not be read or authenticated. The workspace will open without a "
                 "database connection. Use File → Connect to enter the MySQL password again; "
-                "a successful connection will replace the damaged vault.\\n\\n" + str(exc),
+                "a successful connection will replace the damaged vault.\n\n" + str(exc),
                 parent=self.root,
             )
             self.text.focus_set()
