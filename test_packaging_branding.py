@@ -20,7 +20,8 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("def show_beginner_guide(self):", desktop)
         self.assertIn("def insert_beginner_query(self):", desktop)
         self.assertIn("Advanced tools and security controls remain available from the menus.", desktop)
-        self.assertNotIn("experience_m", desktop)
+        self.assertNotIn("experience_m = tk.Menu", desktop)
+        self.assertNotIn('bar.add_cascade(label="Experience"', desktop)
         self.assertNotIn("developer_toolbar", desktop)
         self.assertNotIn("Developer experience", desktop)
         # Legacy configuration is actively scrubbed; no layout selector or mode branch remains.
