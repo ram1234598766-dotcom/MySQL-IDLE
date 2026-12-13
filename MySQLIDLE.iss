@@ -1,5 +1,5 @@
 #define MyAppName "MySQL IDLE"
-#define MyAppVersion "3.4.0"
+#define MyAppVersion "3.5.0"
 #define MyAppPublisher "MySQL IDLE"
 #define MyAppExeName "mysql_idle.exe"
 #define MyDistDir "dist\mysql_idle"
