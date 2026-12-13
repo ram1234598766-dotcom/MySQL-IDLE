@@ -477,7 +477,7 @@ class ResultComparisonTests(unittest.TestCase):
             self.assertEqual(report["ambiguous_keys"], 0)
             changes = {item["change"]: item for item in report["details"]}
             self.assertIn('"id": "1"', changes["Changed"]["key"])
-            self.assertIn('"score":"10"', changes["Changed"]["before"])
+            self.assertIn('"score": "10"', changes["Changed"]["before"])
             self.assertIn('"score":"11"', changes["Changed"]["after"])
 
     def test_exact_row_comparison_is_order_independent_and_preserves_duplicates(self):
