@@ -90,6 +90,34 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
 APP_NAME = "MySQL IDLE"
 APP_VERSION = "3.5"
 
+# Desktop workbench palette: soft neutral surfaces, deep ink, and a restrained teal action color.
+DESKTOP_COLORS = {
+    "window": "#EEF2F6",
+    "surface": "#FFFFFF",
+    "surface_soft": "#F8FAFC",
+    "border": "#DDE5EF",
+    "ink": "#172536",
+    "muted": "#64748B",
+    "accent": "#0F766E",
+    "accent_hover": "#115E59",
+    "accent_soft": "#E6F4F1",
+    "header": "#101C2D",
+    "header_muted": "#A9B8CB",
+}
+
+
+def _toolbar_button_colors(primary=False, hovered=False):
+    """Return the resting/hover palette for a desktop toolbar action."""
+    if primary:
+        return (
+            DESKTOP_COLORS["accent_hover"] if hovered else DESKTOP_COLORS["accent"],
+            "#FFFFFF",
+        )
+    return (
+        "#EAF0F6" if hovered else DESKTOP_COLORS["surface_soft"],
+        DESKTOP_COLORS["ink"],
+    )
+
 # Tools menu order: 0=SQL Workspace, 1=separator, 2=Mobile Companion, 3=Stop Mobile Companion.
 # A separator does not support a state option and raises TclError: unknown option "-state".
 MOBILE_COMPANION_MENU_INDEX = 2
@@ -162,12 +190,30 @@ def _configure_ttk_style(root):
             except (tk.TclError, TypeError):
                 pass
 
-        style.configure("TButton", padding=(12, 7), font=(ui_family, 10))
-        style.configure("TEntry", padding=(7, 5), font=(ui_family, 10))
+        style.configure("TButton", padding=(12, 7), font=(ui_family, 10), relief="flat")
+        style.map(
+            "TButton",
+            background=[("active", "#EAF0F6"), ("pressed", "#DCE7F0")],
+            foreground=[("disabled", "#94A3B8")],
+        )
+        style.configure("TEntry", padding=(8, 6), font=(ui_family, 10))
         style.configure("TCheckbutton", padding=(3, 4), font=(ui_family, 10))
-        style.configure("TCombobox", padding=(7, 5), font=(ui_family, 10))
-        style.configure("Treeview", rowheight=27, font=(ui_family, 10))
-        style.configure("Treeview.Heading", font=(ui_family, 10, "bold"))
+        style.configure("TCombobox", padding=(8, 6), font=(ui_family, 10))
+        style.configure(
+            "Treeview", rowheight=30, font=(ui_family, 10),
+            background="#FFFFFF", fieldbackground="#FFFFFF", foreground="#253449",
+            borderwidth=0,
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", "#DDF1ED")],
+            foreground=[("selected", "#123F3A")],
+        )
+        style.configure(
+            "Treeview.Heading", font=(ui_family, 10, "bold"),
+            background="#F1F5F9", foreground="#334155", relief="flat",
+        )
+        style.map("Treeview.Heading", background=[("active", "#E8EEF5")])
         return style
     except (tk.TclError, OSError):
         return None
@@ -2658,7 +2704,7 @@ class MySQLIDLE:
         _configure_ttk_style(root)
         root.geometry("1180x800")
         root.minsize(840, 560)
-        root.configure(bg="#F5F8FC")
+        root.configure(bg=DESKTOP_COLORS["window"])
 
         families = set(tkfont.families())
         family = next((f for f in ("Consolas", "Menlo", "DejaVu Sans Mono") if f in families), "Courier New")
@@ -2773,11 +2819,13 @@ class MySQLIDLE:
         self.root.config(menu=bar)
 
     def build_ui(self):
-        # Application chrome: show the same untouched logo that appears in the README
-        # and connection page. Display it at its original 96x96 pixels; do not scale it.
-        header = tk.Frame(self.root, bg="#0B182A", padx=18, pady=10)
+        colors = DESKTOP_COLORS
+
+        # Brand header: dark, quiet, and compact; teal is reserved for meaningful actions.
+        header = tk.Frame(self.root, bg=colors["header"], padx=18, pady=10)
         header.pack(side=tk.TOP, fill=tk.X)
         self.brand_header = header
+
         logo_path = _resource_path(Path("assets") / "mysqlidle-logo.png")
         self.brand_logo_source = None
         self.brand_logo_image = None
@@ -2786,94 +2834,178 @@ class MySQLIDLE:
                 self.brand_logo_source = tk.PhotoImage(file=str(logo_path))
                 self.brand_logo_image = self.brand_logo_source
                 self.brand_logo_label = tk.Label(
-                    header, image=self.brand_logo_image, bg="#0B182A", bd=0,
+                    header, image=self.brand_logo_image, bg=colors["header"], bd=0,
                     highlightthickness=0,
                 )
-                self.brand_logo_label.pack(side=tk.LEFT, padx=(0, 16))
+                self.brand_logo_label.pack(side=tk.LEFT, padx=(0, 14))
             except (tk.TclError, OSError):
                 self.brand_logo_source = None
                 self.brand_logo_image = None
                 self.brand_logo_label = None
 
-        brand_copy = tk.Frame(header, bg="#0B182A", bd=0, highlightthickness=0)
-        brand_copy.pack(side=tk.LEFT, fill=tk.Y, expand=False, pady=(12, 0))
+        brand_copy = tk.Frame(header, bg=colors["header"], bd=0, highlightthickness=0)
+        brand_copy.pack(side=tk.LEFT, fill=tk.Y, expand=False, pady=(7, 0))
         tk.Label(
-            brand_copy, text="MySQL IDLE", bg="#0B182A", fg="#FFFFFF",
-            font=("Segoe UI", 18, "bold"), anchor="w",
+            brand_copy, text="MySQL IDLE", bg=colors["header"], fg="#FFFFFF",
+            font=("Segoe UI", 19, "bold"), anchor="w",
         ).pack(anchor="w")
         tk.Label(
-            brand_copy, text="MySQL / MariaDB SQL workspace", bg="#0B182A",
-            fg="#B9C8DD", font=("Segoe UI", 10), anchor="w",
-        ).pack(anchor="w", pady=(4, 0))
+            brand_copy, text="MySQL  /  MariaDB workbench", bg=colors["header"],
+            fg=colors["header_muted"], font=("Segoe UI", 9), anchor="w",
+        ).pack(anchor="w", pady=(3, 0))
 
-        brand_note = tk.Label(
-            header, text="DESKTOP SQL WORKSPACE", bg="#0B182A", fg="#8FA8C8",
-            font=("Segoe UI", 9, "bold"), padx=12, pady=7,
-            bd=0, highlightthickness=0,
+        header_meta = tk.Frame(header, bg=colors["header"], bd=0, highlightthickness=0)
+        header_meta.pack(side=tk.RIGHT, anchor="center", padx=(8, 2))
+        tk.Label(
+            header_meta, text="DESKTOP EDITION", bg=colors["header"], fg="#8FA4BC",
+            font=("Segoe UI", 8, "bold"), anchor="e",
+        ).pack(anchor="e", pady=(0, 4))
+        tk.Label(
+            header_meta, text=f"VERSION {APP_VERSION}", bg=colors["header"], fg="#DCE6F2",
+            font=("Segoe UI", 9, "bold"), anchor="e",
+        ).pack(anchor="e")
+
+        state_chip = tk.Frame(
+            header, bg="#1B2B40", padx=11, pady=7,
+            highlightthickness=1, highlightbackground="#30445D",
         )
-        brand_note.pack(side=tk.RIGHT, anchor="center", padx=(8, 4))
+        state_chip.pack(side=tk.RIGHT, anchor="center", padx=(8, 18))
+        self.connection_indicator = tk.Label(
+            state_chip, text="●", bg="#1B2B40", fg="#94A3B8",
+            font=("Segoe UI", 9), bd=0,
+        )
+        self.connection_indicator.pack(side=tk.LEFT, padx=(0, 7))
+        self.connection_state_var = tk.StringVar(value="OFFLINE")
+        tk.Label(
+            state_chip, textvariable=self.connection_state_var,
+            bg="#1B2B40", fg="#D8E2ED", font=("Segoe UI", 8, "bold"),
+        ).pack(side=tk.LEFT)
 
-        tk.Frame(self.root, bg="#E2E8F0", height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
+        # Hairline accent, not a saturated full-width navigation strip.
+        tk.Frame(self.root, bg="#2B8A80", height=2, bd=0).pack(side=tk.TOP, fill=tk.X)
 
-        # A restrained neutral toolbar keeps actions distinct without a full-width blue band.
-        toolbar = tk.Frame(self.root, bg="#F8FAFC", padx=16, pady=7, bd=0)
-        toolbar.pack(side=tk.TOP, fill=tk.X)
-        self.toolbar_frame = toolbar
-        rows = []
-        for _ in range(2):
-            action_row = tk.Frame(toolbar, bg="#F8FAFC", bd=0)
-            action_row.pack(side=tk.TOP, fill=tk.X, pady=3)
-            rows.append(action_row)
+        # Two carefully grouped rows keep frequent actions discoverable without a ribbon of buttons.
+        navigation = tk.Frame(self.root, bg=colors["window"], padx=16, pady=11, bd=0)
+        navigation.pack(side=tk.TOP, fill=tk.X)
+        self.toolbar_frame = navigation
 
         def quick_action(parent, text, command, primary=False):
-            return tk.Button(
+            normal_bg, normal_fg = _toolbar_button_colors(primary=primary, hovered=False)
+            hover_bg, hover_fg = _toolbar_button_colors(primary=primary, hovered=True)
+            button = tk.Button(
                 parent, text=text, command=command,
                 font=("Segoe UI", 9, "bold"),
-                bg="#1D4ED8" if primary else "#FFFFFF",
-                fg="#FFFFFF" if primary else "#334155",
-                activebackground="#1E40AF" if primary else "#F1F5F9",
-                activeforeground="#FFFFFF" if primary else "#0F172A",
-                relief=tk.FLAT, bd=0, padx=13, pady=7,
-                highlightthickness=0 if primary else 1,
-                highlightbackground="#DCE3EC",
-                highlightcolor="#94A3B8",
-                cursor="hand2",
+                bg=normal_bg, fg=normal_fg,
+                activebackground=hover_bg, activeforeground=hover_fg,
+                relief=tk.FLAT, bd=0, padx=11, pady=6,
+                highlightthickness=1,
+                highlightbackground=colors["accent"] if primary else "#E4EAF1",
+                highlightcolor=colors["accent"],
+                cursor="hand2", takefocus=True,
             )
+            button.bind(
+                "<Enter>",
+                lambda _event, widget=button, bg=hover_bg: widget.configure(bg=bg),
+            )
+            button.bind(
+                "<Leave>",
+                lambda _event, widget=button, bg=normal_bg: widget.configure(bg=bg),
+            )
+            return button
 
-        quick_action(rows[0], "Connect", self.connect_dialog, primary=True).pack(side=tk.LEFT, padx=(0, 7))
-        quick_action(rows[0], "Run SQL Script", self.run_script).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[0], "SQL Workspace", self.show_sql_workspace).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[0], "Format SQL", self.format_sql_input).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[0], "Explain SELECT", self.explain_current_query).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[1], "Database Dashboard", self.show_database_dashboard).pack(side=tk.LEFT, padx=(0, 3))
-        quick_action(rows[1], "Schema Explorer", self.show_schema_explorer).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[1], "Result Grid", self.show_grid).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[1], "Feature Governance", self.show_feature_governance).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[1], "Mobile Companion", self.show_mobile_companion).pack(side=tk.LEFT, padx=3)
+        def action_group(parent, title, actions):
+            card = tk.Frame(
+                parent, bg=colors["surface"], padx=10, pady=7,
+                highlightthickness=1, highlightbackground=colors["border"],
+                highlightcolor=colors["border"],
+            )
+            card.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+            tk.Label(
+                card, text=title, bg=colors["surface"], fg="#7B899B",
+                font=("Segoe UI", 8, "bold"), anchor="w",
+            ).pack(side=tk.TOP, anchor="w", pady=(0, 5))
+            controls = tk.Frame(card, bg=colors["surface"], bd=0)
+            controls.pack(side=tk.TOP, fill=tk.X)
+            for index, (label, command, primary) in enumerate(actions):
+                quick_action(controls, label, command, primary=primary).pack(
+                    side=tk.LEFT, padx=(0 if index == 0 else 5, 0),
+                )
+            return card
 
-        status = tk.Frame(self.root, bg="#F8FAFC", padx=10, pady=5)
+        first_row = tk.Frame(navigation, bg=colors["window"], bd=0)
+        first_row.pack(side=tk.TOP, fill=tk.X, pady=(0, 8))
+        action_group(first_row, "SESSION", (
+            ("Connect", self.connect_dialog, True),
+            ("Run SQL Script", self.run_script, False),
+            ("SQL Workspace", self.show_sql_workspace, False),
+        ))
+        action_group(first_row, "QUERY TOOLS", (
+            ("Format SQL", self.format_sql_input, False),
+            ("Explain SELECT", self.explain_current_query, False),
+        )).pack_configure(padx=(0, 0))
+
+        second_row = tk.Frame(navigation, bg=colors["window"], bd=0)
+        second_row.pack(side=tk.TOP, fill=tk.X)
+        action_group(second_row, "DATABASE", (
+            ("Database Dashboard", self.show_database_dashboard, False),
+            ("Schema Explorer", self.show_schema_explorer, False),
+            ("Result Grid", self.show_grid, False),
+        ))
+        action_group(second_row, "OPERATIONS", (
+            ("Feature Governance", self.show_feature_governance, False),
+            ("Mobile Companion", self.show_mobile_companion, False),
+        )).pack_configure(padx=(0, 0))
+
+        # A dedicated, quiet connection bar keeps detail visible without competing with the shell.
+        status = tk.Frame(
+            self.root, bg=colors["surface"], padx=14, pady=7,
+            highlightthickness=1, highlightbackground=colors["border"],
+        )
         status.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_var = tk.StringVar(value="Not connected")
         self.hint_var = tk.StringVar()
         tk.Label(
-            status, textvariable=self.status_var, bg="#F8FAFC", fg="#334155",
+            status, textvariable=self.status_var, bg=colors["surface"], fg="#475569",
             anchor="w", padx=4, font=("Segoe UI", 9),
         ).pack(side=tk.LEFT)
         tk.Label(
-            status, textvariable=self.hint_var, bg="#F8FAFC", fg="#64748B",
+            status, textvariable=self.hint_var, bg=colors["surface"], fg="#8491A2",
             anchor="e", padx=4, font=("Segoe UI", 9),
         ).pack(side=tk.RIGHT)
 
-        frame = tk.Frame(self.root, bg="#F5F8FC", padx=10, pady=10)
+        # The SQL console sits inside a white editor surface with its own subtle frame.
+        frame = tk.Frame(self.root, bg=colors["window"], padx=12, pady=(2, 12))
         frame.pack(fill=tk.BOTH, expand=True)
-        self.text = tk.Text(
-            frame, wrap=tk.NONE, font=self.font, bg="#FFFFFF", fg="#172033",
-            insertbackground="#2563EB", relief=tk.FLAT, undo=False, padx=14, pady=12,
-            selectbackground="#C9DDFB", selectforeground="#14213A",
-            highlightthickness=1, highlightbackground="#E2E8F0", highlightcolor="#93B4E8",
+        shell_surface = tk.Frame(
+            frame, bg=colors["surface"], bd=0,
+            highlightthickness=1, highlightbackground=colors["border"],
+            highlightcolor=colors["border"],
         )
-        ys = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=self.text.yview)
-        xs = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, command=self.text.xview)
+        shell_surface.pack(fill=tk.BOTH, expand=True)
+
+        console_header = tk.Frame(shell_surface, bg=colors["surface"], padx=15, pady=8)
+        console_header.pack(side=tk.TOP, fill=tk.X)
+        tk.Label(
+            console_header, text="SQL CONSOLE", bg=colors["surface"], fg="#344256",
+            font=("Segoe UI", 8, "bold"), anchor="w",
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            console_header, text="Interactive MySQL / MariaDB session",
+            bg=colors["surface"], fg="#8A97A8", font=("Segoe UI", 8), anchor="e",
+        ).pack(side=tk.RIGHT)
+        tk.Frame(shell_surface, bg="#EDF1F5", height=1, bd=0).pack(side=tk.TOP, fill=tk.X)
+
+        editor_frame = tk.Frame(shell_surface, bg=colors["surface"], padx=1, pady=1)
+        editor_frame.pack(fill=tk.BOTH, expand=True)
+        self.text = tk.Text(
+            editor_frame, wrap=tk.NONE, font=self.font, bg=colors["surface"], fg=colors["ink"],
+            insertbackground=colors["accent"], relief=tk.FLAT, borderwidth=0,
+            undo=False, padx=16, pady=14, spacing1=2, spacing3=2,
+            selectbackground="#D9EEEA", selectforeground="#173B37",
+            highlightthickness=0,
+        )
+        ys = ttk.Scrollbar(editor_frame, orient=tk.VERTICAL, command=self.text.yview)
+        xs = ttk.Scrollbar(editor_frame, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
         xs.pack(side=tk.BOTTOM, fill=tk.X)
         ys.pack(side=tk.RIGHT, fill=tk.Y)
@@ -2881,13 +3013,13 @@ class MySQLIDLE:
 
         t = self.text
         # Later tags have higher priority, like IDLE's colours.
-        t.tag_configure("kw", foreground="#C45B0A")
-        t.tag_configure("str", foreground="#16803C")
+        t.tag_configure("kw", foreground="#B45309")
+        t.tag_configure("str", foreground="#15803D")
         t.tag_configure("comment", foreground="#B42318")
-        t.tag_configure("prompt", foreground="#2457C5")
+        t.tag_configure("prompt", foreground=colors["accent"])
         t.tag_configure("error", foreground="#B42318")
-        t.tag_configure("ok", foreground="#18794E")
-        t.tag_configure("info", foreground="#64748B")
+        t.tag_configure("ok", foreground="#12805C")
+        t.tag_configure("info", foreground="#758396")
         t.tag_raise("sel")
 
         self.context_menu = tk.Menu(self.root, tearoff=0)
@@ -3650,6 +3782,15 @@ class MySQLIDLE:
         self._queue_job("disconnect")
 
     def update_status(self):
+        indicator = getattr(self, "connection_indicator", None)
+        state_var = getattr(self, "connection_state_var", None)
+        if indicator is not None:
+            try:
+                indicator.configure(fg="#34D399" if self.connected else "#94A3B8")
+            except tk.TclError:
+                pass
+        if state_var is not None:
+            state_var.set("CONNECTED" if self.connected else "OFFLINE")
         if not self.connected:
             self.status_var.set("Not connected")
             self.root.title(APP_NAME)
