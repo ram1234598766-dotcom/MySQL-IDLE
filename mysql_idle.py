@@ -3629,8 +3629,9 @@ class MySQLIDLE:
     # ------------------------------------------------------------ grid window --
 
     def show_grid(self):
+        """Open a bounded, read-only result preview with client-side filtering and sorting."""
         if not self.last_result:
-            self.with_output(lambda: self.write("No result to show yet - run a SELECT first.\n", "info"))
+            self.with_output(lambda: self.write("No result to show yet - run a SELECT first.\\n", "info"))
             return
         result = dict(self.last_result)
         columns = result["columns"]
@@ -3656,26 +3657,37 @@ class MySQLIDLE:
             return
 
         win = tk.Toplevel(self.root, bg="white")
-        suffix = f" (first {MAX_GRID_ROWS} of {result['row_count']})" if result["row_count"] > MAX_GRID_ROWS else ""
+        capped = result["row_count"] > MAX_GRID_ROWS
+        suffix = f" (first {MAX_GRID_ROWS} of {result['row_count']})" if capped else ""
         win.title(f"Result grid - {result['row_count']} row(s){suffix}")
-        win.geometry("940x520")
+        win.geometry("1040x600")
+        win.minsize(720, 420)
 
-        frame = ttk.Frame(win)
-        frame.pack(fill=tk.BOTH, expand=True)
+        outer = ttk.Frame(win, padding=8)
+        outer.pack(fill=tk.BOTH, expand=True)
+        toolbar = ttk.Frame(outer)
+        toolbar.pack(fill=tk.X, pady=(0, 7))
+        ttk.Label(toolbar, text="Filter rows:").pack(side=tk.LEFT, padx=(0, 6))
+        filter_var = tk.StringVar()
+        filter_entry = ttk.Entry(toolbar, textvariable=filter_var, width=38)
+        filter_entry.pack(side=tk.LEFT, padx=(0, 6))
         ids = [f"c{i}" for i in range(len(columns))]
-        tree = ttk.Treeview(frame, columns=ids, show="headings")
-        ys = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=tree.yview)
-        xs = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, command=tree.xview)
+        tree_frame = ttk.Frame(outer)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        tree = ttk.Treeview(tree_frame, columns=ids, show="headings")
+        ys = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=tree.yview)
+        xs = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL, command=tree.xview)
         tree.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
         xs.pack(side=tk.BOTTOM, fill=tk.X)
         ys.pack(side=tk.RIGHT, fill=tk.Y)
         tree.pack(fill=tk.BOTH, expand=True)
+        status_var = tk.StringVar()
+        ttk.Label(outer, textvariable=status_var, foreground="#64748B").pack(anchor="w", pady=(7, 0))
 
-        state = {"col": None, "reverse": False, "loaded": False}
+        state = {"col": None, "reverse": False, "loaded": False, "render_token": 0}
 
         def sort_by(cid):
             if not state["loaded"]:
-                win.after(40, lambda: sort_by(cid))
                 return
             reverse = state["col"] == cid and not state["reverse"]
 
@@ -3684,7 +3696,7 @@ class MySQLIDLE:
                 try:
                     return (0, float(value), "")
                 except ValueError:
-                    return (1, 0.0, value.lower())
+                    return (1, 0.0, value.casefold())
 
             for pos, item in enumerate(sorted(tree.get_children(""), key=key, reverse=reverse)):
                 tree.move(item, "", pos)
@@ -3694,16 +3706,42 @@ class MySQLIDLE:
             tree.heading(cid, text=str(name), command=lambda c=cid: sort_by(c))
             tree.column(cid, width=max(90, min(320, 10 * len(str(name)) + 40)), anchor="w", stretch=False)
 
-        def insert_batch(start=0):
-            stop = min(start + 200, len(shown))
-            for row in shown[start:stop]:
-                tree.insert("", tk.END, values=row)
-            if stop < len(shown):
-                win.after(1, lambda: insert_batch(stop))
-            else:
-                state["loaded"] = True
+        def apply_filter(_event=None):
+            """Filter only the in-memory preview; never sends SQL to the server."""
+            state["render_token"] += 1
+            token = state["render_token"]
+            state["loaded"] = False
+            tree.delete(*tree.get_children(""))
+            needle = filter_var.get().strip().casefold()
+            matches = [
+                row for row in shown
+                if not needle or any(needle in value.casefold() for value in row)
+            ]
+            status_var.set(
+                f"Showing {len(matches):,} of {len(shown):,} preview row(s)"
+                + (f" · result truncated at {MAX_GRID_ROWS:,} rows" if capped else "")
+            )
 
-        insert_batch()
+            def insert_batch(start=0):
+                if not win.winfo_exists() or token != state["render_token"]:
+                    return
+                stop = min(start + 200, len(matches))
+                for row in matches[start:stop]:
+                    tree.insert("", tk.END, values=row)
+                if stop < len(matches):
+                    win.after(1, lambda: insert_batch(stop))
+                else:
+                    state["loaded"] = True
+                    if state["col"] is not None:
+                        sort_by(state["col"])
+
+            insert_batch()
+
+        ttk.Button(toolbar, text="Apply", command=apply_filter).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(toolbar, text="Clear", command=lambda: (filter_var.set(""), apply_filter())).pack(side=tk.LEFT)
+        filter_entry.bind("<Return>", apply_filter)
+        apply_filter()
+        filter_entry.focus_set()
 
     # ------------------------------------------------------------------ exit --
 
