@@ -101,11 +101,11 @@ def write_database_backup(connection, database: str, destination, *,
             write("-- Includes base-table definitions, table data and views.\n")
             write("-- Does not include triggers, stored routines, scheduled events or users/grants.\n")
             write("-- No DROP statements are generated. Restore into an empty database.\n\n")
-            write("SET @MYSQL_IDLE_OLD_SQL_MODE=@@SESSION.SQL_MODE;\\n")
+            write("SET @MYSQL_IDLE_OLD_SQL_MODE=@@SESSION.SQL_MODE;\n")
             write(
                 "SET SESSION SQL_MODE=TRIM(BOTH ',' FROM "
                 "REPLACE(CONCAT(',', @@SESSION.SQL_MODE, ','), "
-                "',NO_BACKSLASH_ESCAPES,', ','));\\n"
+                "',NO_BACKSLASH_ESCAPES,', ','));\n"
             )
             write("SET NAMES utf8mb4;\n")
             write("SET FOREIGN_KEY_CHECKS=0;\n")
@@ -248,7 +248,7 @@ def write_database_backup(connection, database: str, destination, *,
                         "rows_exported": row_count,
                     })
 
-            write("SET SESSION SQL_MODE=@MYSQL_IDLE_OLD_SQL_MODE;\\n")
+            write("SET SESSION SQL_MODE=@MYSQL_IDLE_OLD_SQL_MODE;\n")
             write("SET FOREIGN_KEY_CHECKS=1;\n")
             handle.flush()
             os.fsync(handle.fileno())
