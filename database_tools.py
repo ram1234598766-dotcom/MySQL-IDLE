@@ -137,10 +137,78 @@ def _definition_signature(column):
     )
 
 
+
+def _object_signature(item):
+    """Return a stable signature for normalized index or foreign-key metadata."""
+    if not isinstance(item, dict):
+        return ()
+    if "columns" in item:
+        columns = tuple(
+            (int(part.get("position", 0)), str(part.get("column") or "").casefold(),
+             part.get("prefix_length"), str(part.get("collation") or "").casefold())
+            for part in item.get("columns", ()) if isinstance(part, dict)
+        )
+        return (
+            str(item.get("name") or "").casefold(),
+            bool(item.get("unique", False)),
+            str(item.get("index_type") or "").casefold(),
+            columns,
+        )
+    columns = tuple(
+        (int(part.get("position", 0)), str(part.get("column") or "").casefold())
+        for part in item.get("columns", ()) if isinstance(part, dict)
+    )
+    return (
+        str(item.get("name") or "").casefold(),
+        columns,
+        str(item.get("referenced_schema") or "").casefold(),
+        str(item.get("referenced_table") or "").casefold(),
+        tuple(str(value or "").casefold() for value in item.get("referenced_columns", ())),
+        str(item.get("update_rule") or "").casefold(),
+        str(item.get("delete_rule") or "").casefold(),
+    )
+
+
+def _compare_named_objects(changes, source_objects, target_objects, *,
+                           object_kind, missing_kind, extra_kind, differs_kind):
+    """Append metadata-only object differences; never create migration DDL."""
+    source_map = {}
+    target_map = {}
+    for item in source_objects or ():
+        if isinstance(item, dict) and item.get("table") and item.get("name"):
+            source_map[(str(item["table"]).casefold(), str(item["name"]).casefold())] = item
+    for item in target_objects or ():
+        if isinstance(item, dict) and item.get("table") and item.get("name"):
+            target_map[(str(item["table"]).casefold(), str(item["name"]).casefold())] = item
+    for key in sorted(source_map.keys() - target_map.keys()):
+        item = source_map[key]
+        changes.append({
+            "kind": missing_kind, "table": str(item["table"]),
+            "column": str(item["name"]),
+            "details": f"{object_kind} exists in the source but not the target; no DDL was generated.",
+        })
+    for key in sorted(target_map.keys() - source_map.keys()):
+        item = target_map[key]
+        changes.append({
+            "kind": extra_kind, "table": str(item["table"]),
+            "column": str(item["name"]),
+            "details": f"{object_kind} exists only in the target; it is kept unchanged.",
+        })
+    for key in sorted(source_map.keys() & target_map.keys()):
+        if _object_signature(source_map[key]) != _object_signature(target_map[key]):
+            item = source_map[key]
+            changes.append({
+                "kind": differs_kind, "table": str(item["table"]),
+                "column": str(item["name"]),
+                "details": f"{object_kind} definition differs between source and target; review manually. No DDL was generated.",
+            })
+
 def build_schema_comparison(source_database: str, target_database: str, *,
                             source_tables, target_tables,
                             source_columns, target_columns,
-                            source_create_statements=None):
+                            source_create_statements=None,
+                            source_indexes=None, target_indexes=None,
+                            source_foreign_keys=None, target_foreign_keys=None):
     """Compare two normalized schema metadata sets and create additive SQL preview."""
     source_db_sql = quote_identifier(str(source_database or ""))
     target_db_sql = quote_identifier(str(target_database or ""))
@@ -249,6 +317,17 @@ def build_schema_comparison(source_database: str, target_database: str, *,
                         "No MODIFY COLUMN statement was generated."
                     ),
                 })
+
+    _compare_named_objects(
+        changes, source_indexes, target_indexes,
+        object_kind="Index", missing_kind="missing_index_in_target",
+        extra_kind="target_only_index", differs_kind="index_definition_differs",
+    )
+    _compare_named_objects(
+        changes, source_foreign_keys, target_foreign_keys,
+        object_kind="Foreign key", missing_kind="missing_foreign_key_in_target",
+        extra_kind="target_only_foreign_key", differs_kind="foreign_key_definition_differs",
+    )
 
     if generated_count == 0:
         migration.append("-- No safe additive changes were identified.")
