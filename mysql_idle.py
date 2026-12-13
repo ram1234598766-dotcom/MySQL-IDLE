@@ -5940,7 +5940,7 @@ def _run_startup_authentication(app, root):
                 update_status = getattr(app, "update_status", None)
                 if callable(update_status):
                     update_status()
-            except (AttributeError, tk.TclError):
+            except Exception:
                 logging.exception("Could not reveal the authenticated startup recovery workspace")
             try:
                 messagebox.showerror(
@@ -5951,7 +5951,7 @@ def _run_startup_authentication(app, root):
                     + detail,
                     parent=root,
                 )
-            except tk.TclError:
+            except Exception:
                 logging.exception("Could not display the startup recovery message")
             return False
 
@@ -5963,7 +5963,7 @@ def _run_startup_authentication(app, root):
                 "will not be reset or changed.\n\n" + detail,
                 parent=root,
             )
-        except tk.TclError:
+        except Exception:
             logging.exception("Could not display the startup retry dialog")
             retry = False
 
@@ -5971,7 +5971,7 @@ def _run_startup_authentication(app, root):
             try:
                 root.after_idle(lambda: _run_startup_authentication(app, root))
                 return False
-            except tk.TclError:
+            except Exception:
                 logging.exception("Could not schedule a startup retry")
 
         try:
@@ -5980,8 +5980,8 @@ def _run_startup_authentication(app, root):
             logging.exception("Could not close MySQL IDLE after a startup failure")
             try:
                 root.destroy()
-            except tk.TclError:
-                pass
+            except Exception:
+                logging.exception("Final Tk root destruction failed after startup error")
         return False
 
 
