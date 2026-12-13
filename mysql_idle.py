@@ -3854,7 +3854,7 @@ class MySQLIDLE:
     def save_xlsx(self):
         """Export every row of the current result to an Excel workbook."""
         if not self.last_result:
-            self.with_output(lambda: self.write("No result to save yet - run a SELECT first.\\n", "info"))
+            self.with_output(lambda: self.write("No result to save yet - run a SELECT first.\n", "info"))
             return
         result = dict(self.last_result)
         path = filedialog.asksaveasfilename(
@@ -3869,7 +3869,7 @@ class MySQLIDLE:
             messagebox.showerror("Cannot save Excel workbook", str(exc), parent=self.root)
             return
         self.with_output(lambda: self.write(
-            f"Saved {result['row_count']} row(s) to {path} as Excel\\n", "ok"
+            f"Saved {result['row_count']} row(s) to {path} as Excel\n", "ok"
         ))
 
     # ------------------------------------------------------------ grid window --
