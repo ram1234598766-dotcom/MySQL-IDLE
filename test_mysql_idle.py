@@ -155,8 +155,12 @@ class GridClipboardTests(unittest.TestCase):
     def test_filter_helper_validates_arguments_and_restores_csv_field_limit(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_spool_filter_validation_") as tmp:
             source = Path(tmp) / "result.csv"
-            source.write_text("id\\n1\\n", encoding="utf-8")
+            source.write_text("id\n1\n", encoding="utf-8")
             previous_limit = csv.field_size_limit()
+            self.assertEqual(
+                mysql_idle.filter_csv_result_rows(source, "1"), [(0, ["1"])]
+            )
+            self.assertEqual(csv.field_size_limit(), previous_limit)
             with self.assertRaises(TypeError):
                 mysql_idle.filter_csv_result_rows(source, None)
             with self.assertRaises(ValueError):
