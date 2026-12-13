@@ -107,7 +107,6 @@ def write_database_backup(connection, database: str, destination, *,
             )
             write("SET NAMES utf8mb4;\n")
             write("SET FOREIGN_KEY_CHECKS=0;\n")
-            write(f"USE {database_sql};\n\n")
 
             with connection.cursor() as metadata:
                 metadata.execute(
@@ -133,7 +132,7 @@ def write_database_backup(connection, database: str, destination, *,
                     f"CREATE DATABASE IF NOT EXISTS {database_sql} "
                     f"DEFAULT CHARACTER SET {default_charset} COLLATE {default_collation};\\n"
                 )
-                write(f"USE {database_sql};\\n\\n")
+                write(f"USE {database_sql};\n\n")
 
                 metadata.execute(
                     "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
