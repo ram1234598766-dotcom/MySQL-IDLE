@@ -792,14 +792,9 @@ class SQLWorkspaceWindow:
 
     def __init__(
         self, parent, config, save_config, run_sql, completion_provider=None,
-        cancel_sql=None, *, experience_mode="developer",
+        cancel_sql=None,
     ):
         self.parent = parent
-        self.experience_mode = (
-            experience_mode.strip().lower()
-            if isinstance(experience_mode, str) and experience_mode.strip().lower() in {"beginner", "developer"}
-            else "beginner"
-        )
         self.config = config
         self.save_config = save_config
         self.run_sql = run_sql
@@ -825,21 +820,21 @@ class SQLWorkspaceWindow:
         shell = ttk.Frame(self.window, padding=(10, 10, 10, 8))
         shell.pack(fill=tk.BOTH, expand=True)
 
-        if self.experience_mode == "beginner":
-            beginner_tip = ttk.Label(
-                shell,
-                text=(
-                    "Beginner tip: start with SELECT to read data. Use Run SQL (Ctrl+Enter) "
-                    "to execute, Validate SQL (Ctrl+Shift+V) to check common issues, and "
-                    "Completion (Ctrl+Space) to discover table and column names. "
-                    "High-impact changes may require Feature Governance approval."
-                ),
-                wraplength=1040, justify=tk.LEFT,
-                foreground="#475569",
-                padding=(10, 8),
-                background="#EAF3F1",
-            )
-            beginner_tip.pack(fill=tk.X, pady=(0, 8))
+
+        beginner_tip = ttk.Label(
+            shell,
+            text=(
+                "Beginner tip: start with SELECT to read data. Use Run SQL (Ctrl+Enter) "
+                "to execute, Validate SQL (Ctrl+Shift+V) to check common issues, and "
+                "Completion (Ctrl+Space) to discover table and column names. "
+                "High-impact changes may require Feature Governance approval."
+            ),
+            wraplength=1040, justify=tk.LEFT,
+            foreground="#475569",
+            padding=(10, 8),
+            background="#EAF3F1",
+        )
+        beginner_tip.pack(fill=tk.X, pady=(0, 8))
 
         toolbar = ttk.Frame(shell)
         toolbar.pack(fill=tk.X, pady=(0, 8))

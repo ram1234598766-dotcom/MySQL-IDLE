@@ -19,7 +19,7 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 - [Install on Windows](#install-on-windows)
 - [Run from source](#run-from-source)
 - [First launch and master password](#first-launch-and-master-password)
-- [Beginner and Developer experience](#beginner-and-developer-experience)
+- [Beginner experience](#beginner-experience)
 - [Connect to MySQL or MariaDB](#connect-to-mysql-or-mariadb)
 - [Using the SQL shell](#using-the-sql-shell)
 - [Feature Governance](#feature-governance)
@@ -194,14 +194,17 @@ Keep both passwords safe. If the master password is lost, the encrypted MySQL cr
 
 **Forgot the MySQL IDLE master password?** In the existing-master-password dialog, select **Forgot master password? Reset local access** and confirm the warning. The app preserves timestamped backups of the salted verifier and encrypted credential vault, then closes. Reopen MySQL IDLE to create a new master password and configure the MySQL login again. This recovery does not change MySQL accounts or databases. The old master password cannot be recovered from its verifier.
 
-## Beginner and Developer experience
+## Beginner experience
 
-MySQL IDLE supports two persistent layouts. Choose **Experience → Beginner experience** or **Experience → Developer experience** from the menu bar. The selection is saved in your local settings and can be changed at any time.
+MySQL IDLE uses one consistent guided workspace. The Beginner experience is always active; there is no Developer-mode switch or dense alternate toolbar. The guided panel stays visible at the top of the desktop window and presents five clear starting actions:
 
-- **Beginner experience** is the guided starting layout. It replaces the dense action toolbar with five clear actions: connect to MySQL, choose a database, explore tables, insert a safe example query, and open the SQL basics guide. The guide explains connecting, browsing schemas, writing a query, opening the SQL Workspace, and reviewing high-impact changes.
-- **Developer experience** restores the full action toolbar for SQL scripts, formatting, EXPLAIN, dashboards, schema tools, Feature Governance and the mobile companion.
-- **No capabilities are removed.** The File, Edit, Results, Database, View, Options and Tools menus remain available in both layouts, including advanced controls.
-- The tabbed **SQL Workspace** also displays a beginner tip when Beginner experience is selected. Completion, validation, formatting, multi-tab editing and guarded execution remain available.
+- **Connect to MySQL** — configure the initial server or switch an existing connection.
+- **Choose database** — select the active schema after connecting.
+- **Explore tables** — open Schema Explorer after a database is selected.
+- **Try a safe query** — insert a read-only server-information SELECT for review. It is never executed automatically.
+- **SQL basics** — open the guided introduction to database selection, table browsing, SQL Workspace, and safe query practices.
+
+The SQL Workspace always displays a short learning tip about SELECT, execution, validation, completion, and Feature Governance. Advanced capabilities remain available through the File, Edit, Results, Database, View, Options, and Tools menus; the interface does not switch to a separate Developer layout.
 
 A safe first query is inserted into the console without being executed automatically:
 

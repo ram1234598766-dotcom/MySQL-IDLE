@@ -117,18 +117,9 @@ jobs:
       - name: Run regression tests
         shell: pwsh
         run: |
-          $testArgs = @(
-            "-m", "unittest", "-v",
-            "test_mysql_idle.py",
-            "test_password_auth.py",
-            "test_feature_governor.py",
-            "test_sql_formatter.py",
-            "test_query_intelligence.py",
-            "test_sql_workspace.py",
-            "test_packaging_branding.py",
-            "test_database_backup.py",
-            "test_database_dashboard.py"
-          )
+          # Discover every root-level test module so the desktop gate also exercises
+          # the mobile companion API and schema-tool regressions.
+          $testArgs = @("-m", "unittest", "discover", "-v")
           $stdoutPath = Join-Path $env:RUNNER_TEMP "mysqlidle-tests.stdout.log"
           $stderrPath = Join-Path $env:RUNNER_TEMP "mysqlidle-tests.stderr.log"
           Remove-Item $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
@@ -140,9 +131,9 @@ jobs:
           }
           Write-Host "All regression tests passed (exit code 0)."
           exit 0
-      - name: Compile Python modules
+      - name: Compile all Python modules and tests
         shell: pwsh
-        run: '& $env:MYSQLIDLE_PYTHON -m py_compile feature_governor.py sql_formatter.py query_intelligence.py result_comparison.py sql_workspace.py mysql_idle.py mobile_companion.py test_feature_governor.py test_sql_formatter.py test_query_intelligence.py test_sql_workspace.py test_mysql_idle.py test_mobile_companion.py test_packaging_branding.py'
+        run: '& $env:MYSQLIDLE_PYTHON -m compileall -q .'
       - name: Build one-folder desktop app
         shell: pwsh
         run: '& $env:MYSQLIDLE_PYTHON -m PyInstaller --clean --noconfirm mysql_idle.spec'
