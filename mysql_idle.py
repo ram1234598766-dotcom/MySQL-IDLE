@@ -4163,7 +4163,7 @@ class MySQLIDLE:
             messagebox.showerror("Cannot export comparison", str(exc), parent=self.root)
             return
         self.with_output(lambda: self.write(
-            f"Exported {report.get('detail_groups', 0):,} difference group(s) to {path}\\n",
+            f"Exported {report.get('detail_groups', 0):,} difference group(s) to {path}\n",
             "ok",
         ))
 
