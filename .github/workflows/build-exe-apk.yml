@@ -801,15 +801,15 @@ jobs:
           retention-days: 90
 
   publish-release:
-    name: Publish signed release assets
+    name: Publish release assets
     timeout-minutes: 15
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) && needs.build-android.result == 'success'
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) && (needs.build-windows.result == 'success' || needs.build-android.result == 'success')
     needs: [build-windows, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Check signing configuration
+      - name: Check signing and build results
         id: signing
         shell: bash
         env:
@@ -820,13 +820,14 @@ jobs:
           ANDROID_KEY_PASSWORD_SET: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
           WINDOWS_SIGNING_ENABLED: ${{ github.event_name != 'pull_request' && secrets.WINDOWS_CERTIFICATE_BASE64 != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
           WINDOWS_BUILD_SUCCESS: ${{ needs.build-windows.result == 'success' }}
+          ANDROID_BUILD_SUCCESS: ${{ needs.build-android.result == 'success' }}
         run: |
-          echo "ready=$ANDROID_SIGNING_ENABLED" >> "$GITHUB_OUTPUT"
-          missing=()
-          [[ "$ANDROID_KEYSTORE_BASE64_SET" == "true" ]] || missing+=("ANDROID_KEYSTORE_BASE64")
-          [[ "$ANDROID_KEYSTORE_PASSWORD_SET" == "true" ]] || missing+=("ANDROID_KEYSTORE_PASSWORD")
-          [[ "$ANDROID_KEY_ALIAS_SET" == "true" ]] || missing+=("ANDROID_KEY_ALIAS")
-          [[ "$ANDROID_KEY_PASSWORD_SET" == "true" ]] || missing+=("ANDROID_KEY_PASSWORD")
+          set -euo pipefail
+          if [[ "$ANDROID_SIGNING_ENABLED" == "true" && "$ANDROID_BUILD_SUCCESS" == "true" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
           if [[ "$WINDOWS_BUILD_SUCCESS" == "true" ]]; then
             echo "windows_ready=true" >> "$GITHUB_OUTPUT"
           else
@@ -838,46 +839,51 @@ jobs:
             echo "windows_signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [[ "$ANDROID_SIGNING_ENABLED" == "true" ]]; then
-            {
-              echo "## Release signing"
-              echo "- Android release APK and App Bundle are configured for signing and will be verified."
-              if [[ "$WINDOWS_BUILD_SUCCESS" == "true" && "$WINDOWS_SIGNING_ENABLED" == "true" ]]; then
-                echo "- Windows EXE, installer, and folder archive will be included; Authenticode signing is configured and verified."
-              elif [[ "$WINDOWS_BUILD_SUCCESS" == "true" ]]; then
-                echo "- Windows EXE, installer, and folder archive will be included, but they are NOT Authenticode-signed. A signing-status notice will be attached."
+          {
+            echo "## Release build status"
+            if [[ "$ANDROID_SIGNING_ENABLED" == "true" && "$ANDROID_BUILD_SUCCESS" == "true" ]]; then
+              echo "- Android: signed APK and App Bundle will be included."
+            else
+              echo "- Android: assets omitted because the signed Android build is unavailable or unsuccessful."
+            fi
+            if [[ "$WINDOWS_BUILD_SUCCESS" == "true" ]]; then
+              if [[ "$WINDOWS_SIGNING_ENABLED" == "true" ]]; then
+                echo "- Windows: installer, portable EXE, and folder archive will be included with verified Authenticode signatures."
               else
-                echo "- The Windows build did not succeed; Windows files will be excluded from this release."
+                echo "- Windows: installer, portable EXE, and folder archive will be included without Authenticode signatures; a warning notice will be attached."
               fi
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::notice::Release publication skipped. Configure all four Android keystore secrets first."
-            {
-              echo "## Release not published"
-              echo "A signed Android APK and App Bundle are required for release publication."
-              if [[ ${#missing[@]} -gt 0 ]]; then
-                echo "Missing Actions secret names (values are never displayed): ${missing[*]}"
-              fi
-              echo "Set the missing secrets documented in SIGNING.md, then run this workflow again."
-            } >> "$GITHUB_STEP_SUMMARY"
-            if [[ ${#missing[@]} -gt 0 ]]; then
-              echo "::warning::Missing Android signing Actions secret names: ${missing[*]}"
+            else
+              echo "- Windows: build unsuccessful; Windows assets will be omitted."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$ANDROID_SIGNING_ENABLED" != "true" ]]; then
+            missing=()
+            [[ "$ANDROID_KEYSTORE_BASE64_SET" == "true" ]] || missing+=("ANDROID_KEYSTORE_BASE64")
+            [[ "$ANDROID_KEYSTORE_PASSWORD_SET" == "true" ]] || missing+=("ANDROID_KEYSTORE_PASSWORD")
+            [[ "$ANDROID_KEY_ALIAS_SET" == "true" ]] || missing+=("ANDROID_KEY_ALIAS")
+            [[ "$ANDROID_KEY_PASSWORD_SET" == "true" ]] || missing+=("ANDROID_KEY_PASSWORD")
+            if [[ "${#missing[@]}" -gt 0 ]]; then
+              echo "Android signing secrets not configured (names only): ${missing[*]}" >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
+
       - name: Download signed Android artifact
         if: steps.signing.outputs.ready == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MySQLIDLE-Android
           path: release-assets
+
       - name: Download Windows build artifacts
-        if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready == 'true'
+        if: steps.signing.outputs.windows_ready == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: MySQLIDLE-Windows
           path: release-assets
+
       - name: Create Windows signing-status notice
-        if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready == 'true'
+        if: steps.signing.outputs.windows_ready == 'true'
         shell: bash
         env:
           WINDOWS_SIGNED: ${{ steps.signing.outputs.windows_signed }}
@@ -894,29 +900,37 @@ jobs:
               "A trusted Windows code-signing certificate was not configured for this build." \
               > release-assets/WINDOWS-SIGNING-STATUS.txt
           fi
+
       - name: Validate release bundle and generate checksums
-        if: steps.signing.outputs.ready == 'true'
+        if: steps.signing.outputs.ready == 'true' || steps.signing.outputs.windows_ready == 'true'
         shell: bash
         env:
+          ANDROID_READY: ${{ steps.signing.outputs.ready }}
           WINDOWS_BUILD_READY: ${{ steps.signing.outputs.windows_ready }}
         run: |
           set -euo pipefail
-          test -s "release-assets/MySQLIDLE-Mobile-release.apk"
-          test -s "release-assets/MySQLIDLE-Mobile-release.aab"
+          mkdir -p release-assets
           cd release-assets
+          included=()
+          if [[ "$ANDROID_READY" == "true" ]]; then
+            test -s "MySQLIDLE-Mobile-release.apk"
+            test -s "MySQLIDLE-Mobile-release.aab"
+            included+=(MySQLIDLE-Mobile-release.apk MySQLIDLE-Mobile-release.aab)
+          fi
           if [[ "$WINDOWS_BUILD_READY" == "true" ]]; then
             test -s "MySQLIDLE_Portable.exe"
             test -s "MySQLIDLE-Folder.zip"
             test -s "MySQLIDLE-Setup.exe"
             test -s "WINDOWS-SIGNING-STATUS.txt"
+            included+=(MySQLIDLE_Portable.exe MySQLIDLE-Folder.zip MySQLIDLE-Setup.exe WINDOWS-SIGNING-STATUS.txt)
           fi
-          assets=(MySQLIDLE-Mobile-release.apk MySQLIDLE-Mobile-release.aab MySQLIDLE_Portable.exe MySQLIDLE-Folder.zip MySQLIDLE-Setup.exe WINDOWS-SIGNING-STATUS.txt)
-          included=()
-          for asset in "${assets[@]}"; do
-            [[ -s "$asset" ]] && included+=("$asset")
-          done
+          if [[ "${#included[@]}" -eq 0 ]]; then
+            echo "No release assets were produced." >&2
+            exit 1
+          fi
           sha256sum "${included[@]}" > SHA256SUMS
           echo "SHA-256 checksums generated for: ${included[*]}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish Android-only release
         if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready != 'true'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
@@ -930,6 +944,23 @@ jobs:
             release-assets/MySQLIDLE-Mobile-release.apk
             release-assets/MySQLIDLE-Mobile-release.aab
             release-assets/SHA256SUMS
+
+      - name: Publish Windows-only release
+        if: steps.signing.outputs.ready != 'true' && steps.signing.outputs.windows_ready == 'true'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v3.5.0-build.{0}', github.run_number) }}
+          target_commitish: main
+          name: MySQL IDLE 3.5 Build ${{ github.run_number }}
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            release-assets/MySQLIDLE_Portable.exe
+            release-assets/MySQLIDLE-Folder.zip
+            release-assets/MySQLIDLE-Setup.exe
+            release-assets/WINDOWS-SIGNING-STATUS.txt
+            release-assets/SHA256SUMS
+
       - name: Publish Android and Windows release assets
         if: steps.signing.outputs.ready == 'true' && steps.signing.outputs.windows_ready == 'true'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
