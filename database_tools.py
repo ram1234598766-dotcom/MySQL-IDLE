@@ -32,8 +32,12 @@ def _single_line(value):
 
 
 def _sql_string(value):
-    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'").replace("\x00", "\\0") + "'"
-
+    text = str(value)
+    if "\\\\" in text or "\\x00" in text:
+        raise SchemaComparisonError(
+            "A default/comment containing backslashes or NUL bytes needs manual SQL-mode-aware quoting."
+        )
+    return "'" + text.replace("'", "''") + "'"
 
 def _safe_type(value):
     text = str(value or "").strip()
