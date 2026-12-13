@@ -107,10 +107,6 @@ def write_database_backup(connection, database: str, destination, *,
             )
             write("SET NAMES utf8mb4;\n")
             write("SET FOREIGN_KEY_CHECKS=0;\n")
-            write(
-                f"CREATE DATABASE IF NOT EXISTS {database_sql} "
-                f"DEFAULT CHARACTER SET {default_charset} COLLATE {default_collation};\n"
-            )
             write(f"USE {database_sql};\n\n")
 
             with connection.cursor() as metadata:
@@ -133,9 +129,12 @@ def write_database_backup(connection, database: str, destination, *,
                     raise DatabaseBackupError("The database default character set name was not valid.")
                 if not re.fullmatch(r"[A-Za-z0-9_]+", default_collation):
                     raise DatabaseBackupError("The database default collation name was not valid.")
-                    raise DatabaseBackupError(
-                        f"Database {database!r} does not exist or is not visible to this MySQL account."
-                    )
+                write(
+                    f"CREATE DATABASE IF NOT EXISTS {database_sql} "
+                    f"DEFAULT CHARACTER SET {default_charset} COLLATE {default_collation};\\n"
+                )
+                write(f"USE {database_sql};\\n\\n")
+
                 metadata.execute(
                     "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES "
                     "WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME LIMIT %s",
