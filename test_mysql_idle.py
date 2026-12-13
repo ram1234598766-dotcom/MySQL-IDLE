@@ -31,6 +31,33 @@ from result_comparison import compare_result_spools
 
 
 class GridClipboardTests(unittest.TestCase):
+    def test_full_result_row_reader_returns_untruncated_quoted_and_unicode_values(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_full_cell_") as tmp:
+            path = Path(tmp) / "result.csv"
+            expected = "start\\t" + ("long-value-" * 25) + "\\n東京, \"quoted\""
+            with path.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "payload"])
+                writer.writerow(["1", "short"])
+                writer.writerow(["2", expected])
+            value = mysql_idle.read_csv_result_row(path, 1)
+            self.assertEqual(value, ["2", expected])
+            self.assertGreater(len(value[1]), mysql_idle.MAX_CELL_WIDTH)
+
+    def test_full_result_row_reader_rejects_invalid_or_missing_rows(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_full_cell_range_") as tmp:
+            path = Path(tmp) / "result.csv"
+            with path.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id"])
+                writer.writerow(["1"])
+            for invalid in (-1, True, 1.5):
+                with self.subTest(invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        mysql_idle.read_csv_result_row(path, invalid)
+            with self.assertRaises(IndexError):
+                mysql_idle.read_csv_result_row(path, 1)
+
     def test_grid_clipboard_tsv_round_trips_tabs_newlines_quotes_and_unicode(self):
         columns = ["id", "description"]
         rows = [

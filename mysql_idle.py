@@ -357,6 +357,27 @@ def format_grid_clipboard_tsv(columns, rows):
     return output.getvalue()
 
 
+def read_csv_result_row(source_path, row_index):
+    """Read one complete zero-based data row from a CSV result spool."""
+    if isinstance(row_index, bool) or not isinstance(row_index, int) or row_index < 0:
+        raise ValueError("row_index must be a non-negative integer.")
+    previous_field_limit = csv.field_size_limit()
+    try:
+        try:
+            csv.field_size_limit(2**31 - 1)
+        except OverflowError:
+            csv.field_size_limit(2**30)
+        with open(source_path, "r", newline="", encoding="utf-8-sig") as handle:
+            reader = csv.reader(handle)
+            next(reader, None)  # Skip the column header.
+            for index, row in enumerate(reader):
+                if index == row_index:
+                    return row
+        raise IndexError(f"Result row {row_index + 1} is not present in the spool.")
+    finally:
+        csv.field_size_limit(previous_field_limit)
+
+
 def quote_ident(name):
     """`db`.`table` style quoting; accepts 'table' or 'db.table'."""
     parts = [p.strip().strip("`") for p in name.split(".")]
@@ -4354,7 +4375,7 @@ class MySQLIDLE:
             tree.delete(*tree.get_children(""))
             needle = filter_var.get().strip().casefold()
             matches = [
-                row for row in shown
+                (row_index, row) for row_index, row in enumerate(shown)
                 if not needle or any(needle in value.casefold() for value in row)
             ]
             status_var.set(
@@ -4366,8 +4387,8 @@ class MySQLIDLE:
                 if not win.winfo_exists() or token != state["render_token"]:
                     return
                 stop = min(start + 200, len(matches))
-                for row in matches[start:stop]:
-                    tree.insert("", tk.END, values=row)
+                for row_index, row in matches[start:stop]:
+                    tree.insert("", tk.END, iid=f"row-{row_index}", values=row)
                 if stop < len(matches):
                     win.after(1, lambda: insert_batch(stop))
                 else:
@@ -4427,16 +4448,130 @@ class MySQLIDLE:
                 tree.selection_set(items)
                 status_var.set(f"Selected all {len(items):,} filtered preview row(s).")
 
+        selected_cell = {"row_id": None, "column_id": None}
+
+        def visible_column_ids():
+            displayed = tree["displaycolumns"]
+            if isinstance(displayed, str):
+                displayed = (displayed,)
+            if not displayed or displayed == ("#all",):
+                return list(ids)
+            return list(displayed)
+
+        def show_full_cell(row_id, column_id):
+            if not state["loaded"]:
+                status_var.set("Wait for the preview to finish rendering before opening a cell.")
+                return
+            if not row_id or not row_id.startswith("row-") or column_id not in ids:
+                status_var.set("Select a result cell to inspect its full value.")
+                return
+            try:
+                row_index = int(row_id[4:])
+                column_index = ids.index(column_id)
+                raw_row = read_csv_result_row(result["path"], row_index)
+                value = raw_row[column_index] if column_index < len(raw_row) else ""
+            except (OSError, csv.Error, ValueError, IndexError) as exc:
+                messagebox.showerror(
+                    "Cannot read full cell value", str(exc), parent=win
+                )
+                return
+
+            dialog = tk.Toplevel(win, bg="white")
+            dialog.title(f"Full cell value — {columns[column_index]}")
+            dialog.geometry("900x540")
+            dialog.minsize(560, 320)
+            body = ttk.Frame(dialog, padding=10)
+            body.pack(fill=tk.BOTH, expand=True)
+            ttk.Label(
+                body,
+                text=f"Row {row_index + 1:,} · {columns[column_index]} · {len(value):,} character(s)",
+                foreground="#64748B",
+            ).pack(anchor="w", pady=(0, 8))
+            text_frame = ttk.Frame(body)
+            text_frame.pack(fill=tk.BOTH, expand=True)
+            value_text = tk.Text(
+                text_frame, wrap=tk.NONE, undo=False,
+                font=("Consolas", 10), padx=8, pady=8,
+            )
+            vertical = ttk.Scrollbar(
+                text_frame, orient=tk.VERTICAL, command=value_text.yview
+            )
+            horizontal = ttk.Scrollbar(
+                text_frame, orient=tk.HORIZONTAL, command=value_text.xview
+            )
+            value_text.configure(
+                yscrollcommand=vertical.set, xscrollcommand=horizontal.set
+            )
+            vertical.pack(side=tk.RIGHT, fill=tk.Y)
+            horizontal.pack(side=tk.BOTTOM, fill=tk.X)
+            value_text.pack(fill=tk.BOTH, expand=True)
+            value_text.insert("1.0", value)
+            value_text.configure(state=tk.DISABLED)
+
+            buttons = ttk.Frame(body)
+            buttons.pack(fill=tk.X, pady=(9, 0))
+
+            def copy_full_cell_value():
+                try:
+                    dialog.clipboard_clear()
+                    dialog.clipboard_append(value)
+                    dialog.update_idletasks()
+                    status_var.set(
+                        f"Copied full value from row {row_index + 1:,}, "
+                        f"column {columns[column_index]}."
+                    )
+                except tk.TclError as exc:
+                    status_var.set(f"Clipboard copy failed: {exc}")
+
+            ttk.Button(
+                buttons, text="Copy Full Value", command=copy_full_cell_value
+            ).pack(side=tk.RIGHT, padx=(0, 8))
+            ttk.Button(buttons, text="Close", command=dialog.destroy).pack(side=tk.RIGHT)
+
+        def on_grid_double_click(event):
+            row_id = tree.identify_row(event.y)
+            display_column = tree.identify_column(event.x)
+            if not row_id or not display_column.startswith("#"):
+                return
+            try:
+                display_index = int(display_column[1:]) - 1
+                column_ids = visible_column_ids()
+                column_id = column_ids[display_index]
+            except (ValueError, IndexError):
+                return
+            selected_cell.update(row_id=row_id, column_id=column_id)
+            show_full_cell(row_id, column_id)
+
         def show_grid_context_menu(event):
             row_id = tree.identify_row(event.y)
+            display_column = tree.identify_column(event.x)
+            column_id = None
+            if row_id and display_column.startswith("#"):
+                try:
+                    column_id = visible_column_ids()[int(display_column[1:]) - 1]
+                except (ValueError, IndexError):
+                    column_id = None
+            selected_cell.update(row_id=row_id, column_id=column_id)
             if row_id and row_id not in tree.selection():
                 tree.selection_set(row_id)
+            grid_menu.entryconfigure(
+                "View Full Cell",
+                state=tk.NORMAL if row_id and column_id else tk.DISABLED,
+            )
             try:
                 grid_menu.tk_popup(event.x_root, event.y_root)
             finally:
                 grid_menu.grab_release()
 
+        def view_context_cell():
+            show_full_cell(selected_cell["row_id"], selected_cell["column_id"])
+
+        tree.bind("<Double-1>", on_grid_double_click)
+
         grid_menu = tk.Menu(win, tearoff=0)
+        grid_menu.add_command(
+            label="View Full Cell", command=view_context_cell, state=tk.DISABLED
+        )
         grid_menu.add_command(label="Copy Selected Rows (Ctrl+C)", command=copy_selected_rows)
         grid_menu.add_command(label="Copy All Filtered Preview Rows", command=copy_all_preview_rows)
         grid_menu.add_separator()
