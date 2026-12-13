@@ -87,6 +87,22 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
         self.assertFalse(app.closed)
         prompt.assert_called_once()
 
+    def test_authenticated_recovery_survives_secondary_ui_errors(self):
+        root = _FakeRoot()
+        app = _FakeApp([RuntimeError("credential reconnect failed")], authenticated=True)
+        app.update_status = lambda: (_ for _ in ()).throw(RuntimeError("status refresh failed"))
+
+        with patch.object(
+            mysql_idle.messagebox, "showerror",
+            side_effect=RuntimeError("Tk message box is unavailable"),
+        ):
+            result = mysql_idle._run_startup_authentication(app, root)
+
+        self.assertFalse(result)
+        self.assertTrue(root.visible)
+        self.assertTrue(root.lifted)
+        self.assertFalse(app.closed)
+
     def test_unverified_startup_error_exits_cleanly_when_retry_is_declined(self):
         root = _FakeRoot()
         app = _FakeApp([RuntimeError("unlock window failed")])
