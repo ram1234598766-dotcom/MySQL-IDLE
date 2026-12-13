@@ -123,6 +123,7 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn('text="DESKTOP EDITION"', desktop)
         self.assertIn('self.connection_state_var = tk.StringVar(value="OFFLINE")', desktop)
         self.assertIn('text="SQL CONSOLE"', desktop)
+        self.assertIn('tk.Frame(self.root, bg=colors["border"], height=1', desktop)
         self.assertIn('action_group(first_row, "SESSION"', desktop)
         self.assertIn('action_group(first_row, "QUERY TOOLS"', desktop)
         self.assertIn('action_group(second_row, "DATABASE"', desktop)
