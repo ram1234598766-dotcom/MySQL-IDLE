@@ -380,6 +380,67 @@ def read_csv_result_row(source_path, row_index):
         csv.field_size_limit(previous_field_limit)
 
 
+def spreadsheet_safe_csv_cell(value):
+    """Neutralize spreadsheet formula markers in CSV text cells."""
+    text = "" if value is None else str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def export_csv_result_to_csv(source_path, destination_path, columns):
+    """Atomically export the complete result spool as spreadsheet-safe CSV."""
+    source = os.path.normcase(os.path.realpath(os.fspath(source_path)))
+    destination = Path(destination_path)
+    target = os.path.normcase(os.path.realpath(os.fspath(destination)))
+    if source == target:
+        raise ValueError("The CSV destination must be different from the temporary result file.")
+
+    headers = [str(column) for column in columns]
+    temporary = None
+    previous_field_limit = csv.field_size_limit()
+    rows_written = 0
+    try:
+        try:
+            csv.field_size_limit(2**31 - 1)
+        except OverflowError:
+            csv.field_size_limit(2**30)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8-sig", newline="",
+            prefix=f".{destination.name}.", suffix=".tmp",
+            dir=str(destination.parent), delete=False,
+        ) as output:
+            temporary = output.name
+            writer = csv.writer(output)
+            writer.writerow([spreadsheet_safe_csv_cell(value) for value in headers])
+            with open(source, "r", newline="", encoding="utf-8-sig") as input_file:
+                reader = csv.reader(input_file)
+                spool_headers = next(reader, None)
+                if spool_headers != headers:
+                    raise ValueError("The result spool columns do not match the requested export columns.")
+                for row_index, row in enumerate(reader, start=1):
+                    if len(row) != len(headers):
+                        raise ValueError(
+                            f"Result row {row_index} has {len(row)} values; "
+                            f"{len(headers)} columns were expected."
+                        )
+                    writer.writerow([spreadsheet_safe_csv_cell(value) for value in row])
+                    rows_written += 1
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, destination)
+        temporary = None
+        return rows_written
+    finally:
+        csv.field_size_limit(previous_field_limit)
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
 def export_csv_result_rows(source_path, destination_path, columns, row_indices):
     """Atomically export selected spool rows with their complete original values.
 
@@ -414,7 +475,7 @@ def export_csv_result_rows(source_path, destination_path, columns, row_indices):
         ) as output:
             temp_path = output.name
             writer = csv.writer(output)
-            writer.writerow(headers)
+            writer.writerow([spreadsheet_safe_csv_cell(value) for value in headers])
             with open(source, "r", newline="", encoding="utf-8-sig") as input_file:
                 reader = csv.reader(input_file)
                 spool_headers = next(reader, None)
@@ -431,7 +492,7 @@ def export_csv_result_rows(source_path, destination_path, columns, row_indices):
                                 f"Result row {row_index + 1} has {len(row)} values; "
                                 f"{len(headers)} columns were expected."
                             )
-                        writer.writerow(row)
+                        writer.writerow([spreadsheet_safe_csv_cell(value) for value in row])
                         target_position += 1
                     elif row_index > target_index:
                         raise IndexError(
@@ -4861,7 +4922,7 @@ class MySQLIDLE:
             return
         result = dict(self.last_result)
         try:
-            shutil.copyfile(result["path"], path)
+            export_csv_result_to_csv(result["path"], path, result["columns"])
         except Exception as exc:
             messagebox.showerror("Cannot save", str(exc), parent=self.root)
             return

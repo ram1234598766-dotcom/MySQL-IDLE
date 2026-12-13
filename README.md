@@ -35,6 +35,8 @@ MySQL IDLE provides a lightweight, IDLE-style desktop shell for writing and runn
 
 ## Features
 
+The mobile companion binds each bearer session to the LAN client IP that completed pairing. Query-result CSV exports neutralize spreadsheet formula-like text and enforce the configured export-size cap while streaming.
+
 The Database Dashboard provides a refreshable, read-only view of the active MySQL/MariaDB database: table and view counts, estimated row totals, data/index storage, largest tables, storage-engine distribution, server uptime, connection utilization, query counters, and read-only status. The same bounded dashboard data is available in the authenticated Android companion. Table row counts are explicitly estimates from information_schema; dashboard queries do not modify database data.
 
 This release adds desktop logical database backup export, read-only schema comparison with additive migration preview, and a bounded Schema Explorer. Query-plan diagnostics remain available to Windows and the paired Android workspace. EXPLAIN is restricted to a single SELECT/SELECT-based CTE and rejects mutation, locking, multi-statement, and SELECT INTO forms.

@@ -73,6 +73,31 @@ class GridClipboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "match the selected column count"):
             mysql_idle.format_grid_clipboard_tsv(["id", "name"], [["1"]])
 
+    def test_full_and_selected_csv_exports_neutralize_formula_like_text(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_csv_formula_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            full = root / "full.csv"
+            selected = root / "selected.csv"
+            headers = ["=header", "normal"]
+            with source.open("w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(headers)
+                writer.writerow(["=1+1", "safe"])
+                writer.writerow(["  @SUM(1)", "-42"])
+            count = mysql_idle.export_csv_result_to_csv(source, full, headers)
+            self.assertEqual(count, 2)
+            with full.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.reader(handle))
+            self.assertEqual(rows[0], ["'=header", "normal"])
+            self.assertEqual(rows[1], ["'=1+1", "safe"])
+            self.assertEqual(rows[2], ["'  @SUM(1)", "'-42"])
+            exported = mysql_idle.export_csv_result_rows(source, selected, headers, [0, 1])
+            self.assertEqual(exported, 2)
+            with selected.open("r", encoding="utf-8-sig", newline="") as handle:
+                selected_rows = list(csv.reader(handle))
+            self.assertEqual(selected_rows, rows)
+
     def test_selected_row_csv_export_uses_full_values_and_original_result_order(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_csv_") as tmp:
             root = Path(tmp)

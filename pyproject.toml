@@ -27,8 +27,8 @@ classifiers = [
   "Topic :: Database :: Front-Ends",
 ]
 dependencies = [
-  "PyMySQL>=1.2.3,<2.0",
-  "cryptography>=45.0.0,<51.0.0",
+  "PyMySQL>=1.2.4,<2.0",
+  "cryptography>=51.0.1,<52.0.0",
 ]
 
 [project.optional-dependencies]

@@ -77,6 +77,9 @@ class FakeCursor:
             self.rows = [("users", "PRIMARY", 0, 1, "id", "BTREE"),
                          ("users", "idx_email", 0, 1, "email", "BTREE")]
             self.description = (("TABLE_NAME",),)
+        elif normalized.startswith("select csv injection"):
+            self.description = (("=header",), ("negative",))
+            self.rows = [("=1+1", "-42"), ("  @SUM(1)", "safe")]
         elif normalized.startswith("select synthetic"):
             self.description = (("id",), ("payload",))
             self.offset = 0
@@ -324,6 +327,22 @@ class MobileCompanionHTTPTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Set a master password"):
             mobile_companion.MobileCompanionServer(port=0, bind_host="127.0.0.1")
 
+    def test_mobile_bearer_session_is_bound_to_the_pairing_client_ip(self):
+        token = self.pair()
+        session = self.server.sessions[token]
+        original_ip = session.client_ip
+        try:
+            session.client_ip = "192.0.2.77"
+            with self.assertRaises(HTTPError) as err:
+                self.request_json("/api/state", token=token, method="GET")
+            self.assertEqual(err.exception.code, 401)
+            self.assertEqual(session.client_ip, "192.0.2.77")
+        finally:
+            session.client_ip = original_ip
+        status, state = self.request_json("/api/state", token=token, method="GET")
+        self.assertEqual(status, 200)
+        self.assertTrue(state["ok"])
+
     def test_pairing_requires_both_master_password_and_pairing_code(self):
         with self.assertRaises(HTTPError) as err:
             self.request_json("/api/pair", {
@@ -417,6 +436,26 @@ class MobileCompanionHTTPTests(unittest.TestCase):
             self.assertEqual(rows[0], ["id", "payload"])
             self.assertEqual(len(rows) - 1, 1100)
             self.assertEqual(len(rows[1][1]), 1000)
+        finally:
+            mobile_companion.pymysql.connect = original_connect
+
+    def test_query_csv_export_neutralizes_formula_like_headers_and_cells(self):
+        original_connect = mobile_companion.pymysql.connect
+        mobile_companion.pymysql.connect = lambda **kwargs: FakeConnection()
+        token = self.pair()
+        try:
+            self.request_json("/api/connect", {
+                "host": "localhost", "port": 3306, "user": "tester", "database": "demo",
+            }, token=token)
+            status, result = self.request_json("/api/query", {"sql": "SELECT csv injection"}, token=token)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["preview"][0][0], "=1+1")
+            request = Request(self.base + "/api/export", headers={"Authorization": "Bearer " + token})
+            with urlopen(request, timeout=5, context=self.ssl_context) as response:
+                rows = list(csv.reader(io.StringIO(response.read().decode("utf-8-sig"))))
+            self.assertEqual(rows[0][0], "'=header")
+            self.assertEqual(rows[1], ["'=1+1", "'-42"])
+            self.assertEqual(rows[2], ["'  @SUM(1)", "safe"])
         finally:
             mobile_companion.pymysql.connect = original_connect
 
@@ -571,6 +610,14 @@ class MobileCompanionHTTPTests(unittest.TestCase):
     def test_wildcard_bind_is_rejected(self):
         with self.assertRaises(ValueError):
             mobile_companion.MobileCompanionServer(port=0, bind_host="0.0.0.0")
+
+    def test_bounded_text_writer_rejects_bytes_before_writing_oversized_row(self):
+        stream = io.StringIO()
+        writer = mobile_companion._LimitedTextWriter(stream, 4)
+        self.assertEqual(writer.write("1234"), 4)
+        with self.assertRaises(mobile_companion.ResultTooLarge):
+            writer.write("5")
+        self.assertEqual(stream.getvalue(), "1234")
 
     def test_large_result_file_is_stopped_at_limit(self):
         original_connect = mobile_companion.pymysql.connect

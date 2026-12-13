@@ -110,7 +110,8 @@ def write_database_backup(connection, database: str, destination, *,
 
             with connection.cursor() as metadata:
                 metadata.execute(
-                    "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
+                    "SELECT SCHEMA_NAME, DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME "
+                    "FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
                     (database,),
                 )
                 schema_row = metadata.fetchone()

@@ -124,7 +124,9 @@ jobs:
             "test_sql_formatter.py",
             "test_query_intelligence.py",
             "test_sql_workspace.py",
-            "test_packaging_branding.py"
+            "test_packaging_branding.py",
+            "test_database_backup.py",
+            "test_database_dashboard.py"
           )
           $stdoutPath = Join-Path $env:RUNNER_TEMP "mysqlidle-tests.stdout.log"
           $stderrPath = Join-Path $env:RUNNER_TEMP "mysqlidle-tests.stderr.log"

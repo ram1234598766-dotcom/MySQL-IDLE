@@ -46,6 +46,23 @@ class ResultTooLarge(ValueError):
     """Raised before a streamed CSV can exhaust the user's disk."""
 
 
+class _LimitedTextWriter:
+    """Text sink that rejects an oversized CSV row before it reaches disk."""
+
+    def __init__(self, stream, max_bytes):
+        self.stream = stream
+        self.max_bytes = max(0, int(max_bytes))
+        self.bytes_written = 0
+
+    def write(self, text):
+        encoded_size = len(text.encode("utf-8"))
+        if self.bytes_written + encoded_size > self.max_bytes:
+            raise ResultTooLarge
+        written = self.stream.write(text)
+        self.bytes_written += encoded_size
+        return written
+
+
 APP_NAME = "MySQL IDLE Mobile"
 IDLE_TIMEOUT_SECONDS = 30 * 60
 MAX_SESSIONS = 5
@@ -288,6 +305,14 @@ def _csv_value(value):
     if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
         return _json_default(value)
     return value
+
+
+def _spreadsheet_safe_csv_value(value):
+    """Escape untrusted text that spreadsheet applications may treat as formulas."""
+    normalized = _csv_value(value)
+    if isinstance(normalized, str) and normalized.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + normalized
+    return normalized
 
 
 def _preview_value(value):
@@ -594,10 +619,16 @@ class MobileCompanionServer:
                         owner.sessions.pop(token, None)
                         session.close()
                         session = None
+                    if session and session.client_ip:
+                        # Pairing establishes a short-lived bearer session for one LAN client.
+                        # A copied token from another device/IP must not be reusable.
+                        request_ip = str(self.client_address[0])
+                        if not secrets.compare_digest(str(session.client_ip), request_ip):
+                            session = None
                     if session:
                         session.touch()
                     elif required:
-                        raise PermissionError("Mobile session expired. Pair this device again.")
+                        raise PermissionError("Mobile session expired or belongs to another device. Pair this device again.")
                     return session
 
             def _state(self, session):
@@ -1000,24 +1031,20 @@ class MobileCompanionServer:
                                 count = 0
                                 preview = []
                                 try:
-                                    try:
-                                        csv.field_size_limit(2**31 - 1)
-                                    except OverflowError:
-                                        csv.field_size_limit(2**30)
                                     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
-                                        writer = csv.writer(fh)
-                                        writer.writerow(all_columns)
+                                        # utf-8-sig adds a three-byte BOM; reserve it inside the export cap.
+                                        bounded_output = _LimitedTextWriter(fh, MAX_RESULT_BYTES - 3)
+                                        writer = csv.writer(bounded_output)
+                                        writer.writerow([_spreadsheet_safe_csv_value(value) for value in all_columns])
                                         while True:
                                             batch = cur.fetchmany(FETCH_BATCH_SIZE)
                                             if not batch:
                                                 break
                                             for row in batch:
-                                                writer.writerow([_csv_value(v) for v in row])
+                                                writer.writerow([_spreadsheet_safe_csv_value(v) for v in row])
                                                 if count < MAX_PREVIEW_ROWS:
                                                     preview.append([_preview_value(v) for v in row[:MAX_PREVIEW_COLUMNS]])
                                                 count += 1
-                                            if os.path.getsize(path) > MAX_RESULT_BYTES:
-                                                raise ResultTooLarge
                                 except Exception:
                                     try:
                                         os.unlink(path)

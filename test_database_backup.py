@@ -27,6 +27,8 @@ class FakeCursor:
         self.offset = 0
         self.description = None
         if "information_schema.SCHEMATA" in sql:
+            if "DEFAULT_CHARACTER_SET_NAME" not in sql or "DEFAULT_COLLATION_NAME" not in sql:
+                raise AssertionError("Backup must request schema charset and collation metadata.")
             self.rows = [("demo", "utf8mb4", "utf8mb4_0900_ai_ci")]
         elif "information_schema.TABLES" in sql:
             self.rows = [("users", "BASE TABLE"), ("user_view", "VIEW")]
