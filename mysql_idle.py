@@ -441,7 +441,7 @@ def export_csv_result_to_csv(source_path, destination_path, columns):
                 pass
 
 
-def export_csv_result_rows(source_path, destination_path, columns, row_indices):
+def export_csv_result_rows(source_path, destination_path, columns, row_indices, *, spreadsheet_safe=True):
     """Atomically export selected spool rows with their complete original values.
 
     Row indices are zero-based data-row positions. Duplicate indices are ignored,
@@ -475,7 +475,8 @@ def export_csv_result_rows(source_path, destination_path, columns, row_indices):
         ) as output:
             temp_path = output.name
             writer = csv.writer(output)
-            writer.writerow([spreadsheet_safe_csv_cell(value) for value in headers])
+            safe_cell = spreadsheet_safe_csv_cell if spreadsheet_safe else (lambda value: value)
+            writer.writerow([safe_cell(value) for value in headers])
             with open(source, "r", newline="", encoding="utf-8-sig") as input_file:
                 reader = csv.reader(input_file)
                 spool_headers = next(reader, None)
@@ -492,7 +493,7 @@ def export_csv_result_rows(source_path, destination_path, columns, row_indices):
                                 f"Result row {row_index + 1} has {len(row)} values; "
                                 f"{len(headers)} columns were expected."
                             )
-                        writer.writerow([spreadsheet_safe_csv_cell(value) for value in row])
+                        writer.writerow([safe_cell(value) for value in row])
                         target_position += 1
                     elif row_index > target_index:
                         raise IndexError(
@@ -789,7 +790,8 @@ def export_result_rows(source_path, destination_path, columns, row_indices):
     with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_export_") as work:
         selected_spool = Path(work) / "selected.csv"
         exported = export_csv_result_rows(
-            source_path, selected_spool, columns, row_indices
+            source_path, selected_spool, columns, row_indices,
+            spreadsheet_safe=False,
         )
         if extension == ".json":
             export_csv_result_to_json(selected_spool, destination, columns)

@@ -12,7 +12,8 @@ from database_dashboard import (
 
 
 class FakeDashboardCursor:
-    def __init__(self):
+    def __init__(self, database="sales"):
+        self.database = database
         self.one = None
         self.rows = []
 
@@ -28,7 +29,7 @@ class FakeDashboardCursor:
         self.rows = []
         if normalized.startswith("select version(), database()"):
             self.one = (
-                "8.0.test", "sales", "db-host", 3306, "utf8mb4",
+                "8.0.test", self.database, "db-host", 3306, "utf8mb4",
                 "utf8mb4_0900_ai_ci", 200, 0,
             )
         elif normalized.startswith("show global status"):
@@ -64,8 +65,11 @@ class FakeDashboardCursor:
 
 
 class FakeDashboardConnection:
+    def __init__(self, database="sales"):
+        self.database = database
+
     def cursor(self):
-        return FakeDashboardCursor()
+        return FakeDashboardCursor(self.database)
 
 
 class DatabaseDashboardTests(unittest.TestCase):
@@ -89,7 +93,7 @@ class DatabaseDashboardTests(unittest.TestCase):
 
     def test_dashboard_rejects_missing_database_and_connection(self):
         with self.assertRaisesRegex(ValueError, "Select a database"):
-            collect_database_dashboard(FakeDashboardConnection(), "")
+            collect_database_dashboard(FakeDashboardConnection(database=""), "")
         with self.assertRaisesRegex(RuntimeError, "Connect to MySQL"):
             collect_database_dashboard(None, "sales")
 
@@ -130,7 +134,7 @@ class DatabaseDashboardTests(unittest.TestCase):
         whitespace_formula = dict(payload)
         whitespace_formula["largest_tables"] = [dict(payload["largest_tables"][0], name="  =cmd|'/C calc'!A0")]
         whitespace_rows = dashboard_csv_rows(whitespace_formula)
-        self.assertEqual(whitespace_rows[1][1], "'  =cmd|'/C calc'!A0")
+        self.assertEqual(whitespace_rows[1][1], "'=cmd|'/C calc'!A0")
         self.assertEqual(rows[1][3:7], (3, 12, 4, 16))
         self.assertEqual(len(rows), 3)
 

@@ -273,7 +273,7 @@ def dashboard_summary_text(snapshot):
     data = normalize_dashboard_snapshot(snapshot)
     server, status, summary = data["server"], data["status"], data["summary"]
     return "\n".join((
-        f"MySQL IDLE database dashboard — {data['database']}",
+        f"MySQL IDLE Database Dashboard — {data['database']}",
         f"Server: {server['version']} · {server['host']}:{server['port']}",
         f"Tables: {summary['tables']} · Views: {summary['views']} · Estimated rows: {summary['estimated_rows']}",
         f"Storage: {format_bytes(summary['data_bytes'])} data + {format_bytes(summary['index_bytes'])} indexes",
