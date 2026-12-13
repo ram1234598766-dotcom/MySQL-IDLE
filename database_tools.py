@@ -110,9 +110,15 @@ def render_add_column_definition(column):
     charset = column.get("character_set")
     collation = column.get("collation")
     if charset:
-        parts.extend(["CHARACTER SET", quote_identifier(str(charset))])
+        charset_name = str(charset)
+        if not re.fullmatch(r"[A-Za-z0-9_]+", charset_name):
+            raise SchemaComparisonError("Unsupported character set metadata; manual review is required.")
+        parts.extend(["CHARACTER SET", charset_name])
     if collation:
-        parts.extend(["COLLATE", quote_identifier(str(collation))])
+        collation_name = str(collation)
+        if not re.fullmatch(r"[A-Za-z0-9_]+", collation_name):
+            raise SchemaComparisonError("Unsupported collation metadata; manual review is required.")
+        parts.extend(["COLLATE", collation_name])
     comment = column.get("comment")
     if comment:
         parts.extend(["COMMENT", _sql_string(comment)])
