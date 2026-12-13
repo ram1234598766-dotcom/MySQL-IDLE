@@ -562,6 +562,10 @@ class SQLWorkspaceWindow:
             self.notebook.tab(tab["frame"], text=caption)
         except tk.TclError:
             pass
+        save_all_button = getattr(self, "save_all_button", None)
+        if save_all_button is not None:
+            has_changes = any(item["dirty"] for item in self.tabs)
+            save_all_button.configure(state=tk.NORMAL if has_changes else tk.DISABLED)
 
     def _set_tab_content(self, tab, content, path=None, title=None):
         editor = tab["editor"]
