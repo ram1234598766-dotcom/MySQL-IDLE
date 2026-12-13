@@ -25,6 +25,7 @@ if importlib.util.find_spec("pymysql") is None:
     sys.modules["pymysql"] = pymysql_stub
 
 import mysql_idle
+import result_comparison
 from result_comparison import compare_result_spools
 
 
@@ -535,6 +536,58 @@ class ResultComparisonTests(unittest.TestCase):
             current = self._make_result(root, "current.csv", ["id", "id"], [["1", "3"]])
             with self.assertRaisesRegex(ValueError, "duplicate column labels"):
                 compare_result_spools(reference, current)
+
+    def test_streams_all_difference_groups_to_csv_when_ui_details_are_capped(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_csv_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(
+                root, "reference.csv", ["id"], [["1"], ["2"], ["3"]]
+            )
+            current = self._make_result(
+                root, "current.csv", ["id"], [["4"]]
+            )
+            details_path = root / "all-differences.csv"
+            report = compare_result_spools(
+                reference, current, max_details=1, details_csv_path=details_path
+            )
+            self.assertEqual(report["detail_groups"], 4)
+            self.assertEqual(len(report["details"]), 1)
+            self.assertEqual(report["details_truncated"], 3)
+            self.assertEqual(report["details_path"], str(details_path))
+            with details_path.open("r", newline="", encoding="utf-8-sig") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(sum(int(row["Count"]) for row in rows if row["Change"] == "Removed"), 3)
+            self.assertEqual(sum(int(row["Count"]) for row in rows if row["Change"] == "Added"), 1)
+
+    def test_detail_export_preserves_destination_and_cleans_temp_on_replace_failure(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_csv_failure_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(root, "reference.csv", ["id"], [["1"]])
+            current = self._make_result(root, "current.csv", ["id"], [["2"]])
+            details_path = root / "all-differences.csv"
+            details_path.write_text("previous-report", encoding="utf-8")
+            with patch.object(result_comparison.os, "replace", side_effect=OSError("simulated replace failure")):
+                with self.assertRaises(OSError):
+                    compare_result_spools(
+                        reference, current, details_csv_path=details_path
+                    )
+            self.assertEqual(details_path.read_text(encoding="utf-8"), "previous-report")
+            self.assertEqual(
+                sorted(path.name for path in root.iterdir()),
+                ["all-differences.csv", "current.csv", "reference.csv"],
+            )
+
+    def test_detail_export_cannot_overwrite_either_result_spool(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_csv_source_") as tmp:
+            root = Path(tmp)
+            reference = self._make_result(root, "reference.csv", ["id"], [["1"]])
+            current = self._make_result(root, "current.csv", ["id"], [["2"]])
+            with self.assertRaisesRegex(ValueError, "must differ"):
+                compare_result_spools(
+                    reference, current, details_csv_path=reference["path"]
+                )
+            self.assertTrue(Path(reference["path"]).is_file())
 
     def test_detail_limit_does_not_change_aggregate_counts(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_compare_detail_limit_") as tmp:
