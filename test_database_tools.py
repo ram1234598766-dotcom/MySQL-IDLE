@@ -119,5 +119,56 @@ class SchemaComparisonTests(unittest.TestCase):
             )
 
 
+    def test_reports_missing_and_target_only_indexes_without_generating_ddl(self):
+        source_indexes = [
+            {"table": "orders", "name": "idx_customer", "unique": False,
+             "index_type": "BTREE", "columns": [
+                 {"position": 1, "column": "customer_id", "prefix_length": None, "collation": "A"},
+             ]},
+        ]
+        target_indexes = [
+            {"table": "orders", "name": "idx_legacy", "unique": False,
+             "index_type": "BTREE", "columns": [
+                 {"position": 1, "column": "legacy_id", "prefix_length": None, "collation": "A"},
+             ]},
+        ]
+        result = build_schema_comparison(
+            "src", "dst", source_tables=["orders"], target_tables=["orders"],
+            source_columns={"orders": []}, target_columns={"orders": []},
+            source_indexes=source_indexes, target_indexes=target_indexes,
+        )
+        kinds = {item["kind"] for item in result["changes"]}
+        self.assertIn("missing_index_in_target", kinds)
+        self.assertIn("target_only_index", kinds)
+        self.assertEqual(result["summary"]["generated_statements"], 0)
+        self.assertNotIn("CREATE INDEX", result["migration_sql"])
+        self.assertNotIn("DROP INDEX", result["migration_sql"])
+
+    def test_reports_foreign_key_definition_changes_without_generating_ddl(self):
+        source_fk = {
+            "table": "orders", "name": "fk_orders_customer",
+            "referenced_schema": "src", "referenced_table": "customers",
+            "referenced_columns": ["id"],
+            "columns": [{"position": 1, "column": "customer_id"}],
+            "update_rule": "CASCADE", "delete_rule": "RESTRICT",
+        }
+        target_fk = {
+            **source_fk, "referenced_schema": "dst",
+            "referenced_table": "archived_customers",
+        }
+        result = build_schema_comparison(
+            "src", "dst", source_tables=["orders"], target_tables=["orders"],
+            source_columns={"orders": []}, target_columns={"orders": []},
+            source_foreign_keys=[source_fk], target_foreign_keys=[target_fk],
+        )
+        self.assertEqual(
+            [item["kind"] for item in result["changes"]],
+            ["foreign_key_definition_differs"],
+        )
+        self.assertEqual(result["summary"]["generated_statements"], 0)
+        self.assertNotIn("ADD CONSTRAINT", result["migration_sql"])
+        self.assertNotIn("DROP FOREIGN KEY", result["migration_sql"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
