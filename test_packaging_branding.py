@@ -157,7 +157,7 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("self.advanced_tls_frame.grid_remove()", desktop)
         self.assertIn('text="Connect to MySQL"', desktop)
 
-    def test_startup_keeps_sql_workspace_hidden_until_database_connection_succeeds(self):
+    def test_first_run_keeps_sql_workspace_hidden_until_database_connection_succeeds(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
         flow_start = desktop.index("    def _handle_startup_connection_failure(self):")
         flow_end = desktop.index("    def connect(self,", flow_start)
@@ -176,6 +176,30 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("self._startup_reveal_pending = True", connect_flow)
         self.assertNotIn("self.root.deiconify()", connect_flow)
         self.assertIn("if initial_page or shell_was_hidden:", connect_flow)
+        self.assertIn("require_master_password=initial_page", connect_flow)
+
+    def test_returning_user_startup_uses_master_only_unlock_before_showing_workspace(self):
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        unlock_start = desktop.index("class MasterPasswordDialog")
+        unlock_end = desktop.index("# Serialized database worker", unlock_start)
+        unlock_dialog = desktop[unlock_start:unlock_end]
+        auth_start = desktop.index("    def startup_authenticate(self):")
+        auth_end = desktop.index("    def connect_dialog(", auth_start)
+        startup = desktop[auth_start:auth_end]
+        main = desktop[desktop.index("def main():"):]
+
+        self.assertIn("load_password_record(MASTER_PASSWORD_PATH)", startup)
+        self.assertIn("MasterPasswordDialog(self.root, password_record)", startup)
+        self.assertIn("self.root.deiconify()", startup)
+        self.assertIn("self.startup_connect_pending = False", startup)
+        self.assertNotIn("self.connect(**dialog.result)", startup)
+        self.assertIn("self.hint_var.set(\\"Unlocked.", startup)
+        self.assertNotIn("MySQL connection", unlock_dialog)
+        self.assertNotIn("MySQL account password", unlock_dialog)
+        self.assertIn("verify_password(candidate, self.password_record)", unlock_dialog)
+        self.assertIn("backup_password_record(MASTER_PASSWORD_PATH)", unlock_dialog)
+        self.assertIn("root.after_idle(app.startup_authenticate)", main)
+        self.assertNotIn("root.after_idle(app.connect_dialog)", main)
 
     def test_windows_startup_requires_master_password_and_android_uses_same_verifier(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
@@ -183,13 +207,15 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn('MASTER_PASSWORD_PATH = APP_DATA_DIR / "master_password.json"', desktop)
         self.assertNotIn("_authenticate_startup", desktop)
         self.assertIn("require_master_password=initial_page", desktop)
+        self.assertIn("class MasterPasswordDialog", desktop)
         self.assertIn("self.password_record = load_password_record(MASTER_PASSWORD_PATH)", desktop)
         self.assertIn("verify_password(master_password, self.password_record)", desktop)
         self.assertIn("Create master password", desktop)
         self.assertIn("MySQL account password", desktop)
         self.assertIn("self.logo_image = self.logo_source_image", desktop)
         self.assertNotIn(".subsample(", desktop)
-        self.assertIn("root.after_idle(app.connect_dialog)", desktop)
+        self.assertIn("root.after_idle(app.startup_authenticate)", desktop)
+        self.assertNotIn("root.after_idle(app.connect_dialog)", desktop)
         self.assertNotIn("root.after(250, self.connect_dialog)", desktop)
         self.assertIn("self.startup_connect_pending = False", desktop)
         self.assertIn("password_record=password_record", desktop)

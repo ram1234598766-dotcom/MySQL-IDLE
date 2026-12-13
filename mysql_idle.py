@@ -1515,6 +1515,154 @@ class ConnectDialog(tk.Toplevel):
         self.destroy()
 
 
+class MasterPasswordDialog(tk.Toplevel):
+    """Dedicated returning-user unlock dialog; never requests database credentials."""
+
+    def __init__(self, parent, password_record):
+        super().__init__(parent, bg="white", padx=16, pady=14)
+        self.title("Unlock MySQL IDLE")
+        _apply_window_icon(self)
+        self.resizable(False, False)
+        self.password_record = password_record
+        self.authenticated = False
+        self.attempts = 0
+        self.password_var = tk.StringVar()
+        self.password_entry = None
+
+        header = tk.Frame(self, bg="#0B182A", padx=14, pady=12)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        logo_path = _resource_path(Path("assets") / "mysqlidle-logo.png")
+        self.logo_source_image = None
+        self.logo_image = None
+        if logo_path.is_file():
+            try:
+                self.logo_source_image = tk.PhotoImage(file=str(logo_path))
+                self.logo_image = self.logo_source_image
+                tk.Label(
+                    header, image=self.logo_image, bg="#0B182A", bd=0,
+                    highlightthickness=0,
+                ).pack(side=tk.LEFT, padx=(0, 12))
+            except (tk.TclError, OSError):
+                self.logo_source_image = None
+                self.logo_image = None
+
+        copy = tk.Frame(header, bg="#0B182A")
+        copy.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, pady=(5, 0))
+        tk.Label(
+            copy, text="Welcome back", bg="#0B182A", fg="#FFFFFF",
+            font=("Segoe UI", 16, "bold"), anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            copy, text="Unlock your MySQL IDLE workspace", bg="#0B182A",
+            fg="#B9C8DD", font=("Segoe UI", 9), anchor="w",
+        ).pack(anchor="w", pady=(3, 0))
+
+        tk.Label(
+            self, text="Master password", bg="white", fg="#172033",
+            font=("Segoe UI", 10, "bold"), anchor="w",
+        ).grid(row=1, column=0, sticky="w", pady=(0, 5))
+        password_row = ttk.Frame(self)
+        password_row.grid(row=2, column=0, sticky="ew")
+        self.password_entry = ttk.Entry(
+            password_row, textvariable=self.password_var, width=36, show="*"
+        )
+        self.password_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        visible = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            password_row, text="Show", variable=visible,
+            command=lambda: self.password_entry.configure(
+                show="" if visible.get() else "*"
+            ),
+        ).pack(side=tk.LEFT, padx=(8, 0))
+
+        tk.Label(
+            self,
+            text="This unlocks the desktop app only. Connect to MySQL after the workspace opens.",
+            bg="white", fg="#64748B", wraplength=400, justify=tk.LEFT,
+        ).grid(row=3, column=0, sticky="w", pady=(8, 10))
+
+        ttk.Button(
+            self, text="Forgot master password? Reset local access",
+            command=self._reset_master_password,
+        ).grid(row=4, column=0, sticky="w", pady=(0, 10))
+
+        buttons = ttk.Frame(self)
+        buttons.grid(row=5, column=0, sticky="e")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side=tk.RIGHT, padx=(8, 0))
+        ttk.Button(buttons, text="Unlock", command=self.unlock).pack(side=tk.RIGHT)
+
+        self.bind("<Return>", lambda _event: self.unlock())
+        self.bind("<Escape>", lambda _event: self.destroy())
+        self.columnconfigure(0, weight=1)
+        self.update_idletasks()
+        x = (self.winfo_screenwidth() - self.winfo_width()) // 2
+        y = (self.winfo_screenheight() - self.winfo_height()) // 2
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.password_entry.focus_set()
+        self.wait_visibility()
+        self.grab_set()
+        parent.wait_window(self)
+
+    def unlock(self):
+        candidate = self.password_var.get()
+        if verify_password(candidate, self.password_record):
+            self.authenticated = True
+            self.destroy()
+            return
+
+        self.attempts += 1
+        remaining = 5 - self.attempts
+        if remaining > 0:
+            messagebox.showerror(
+                "Incorrect master password",
+                f"The password did not match. {remaining} attempt(s) remain for this launch.",
+                parent=self,
+            )
+            self.password_var.set("")
+            self.password_entry.focus_set()
+        else:
+            messagebox.showerror(
+                "Access denied",
+                "MySQL IDLE will close after five incorrect master-password attempts.",
+                parent=self,
+            )
+            self.destroy()
+
+    def _reset_master_password(self):
+        """Explicitly back up the local verifier before allowing first-run setup again."""
+        if not messagebox.askyesno(
+            "Reset MySQL IDLE master password?",
+            "This resets only the local MySQL IDLE app lock. It does NOT change, read, "
+            "or reset any MySQL account password or database.\n\n"
+            "The current salted verifier will be preserved as a timestamped backup. "
+            "After reset, close and reopen MySQL IDLE to create a new master password.\n\n"
+            "Anyone with access to this Windows account can perform this local reset. Continue?",
+            icon="warning", parent=self,
+        ):
+            return
+        try:
+            backup = backup_password_record(MASTER_PASSWORD_PATH)
+        except (OSError, ValueError) as exc:
+            logging.exception("Could not back up the master-password verifier")
+            messagebox.showerror(
+                "Master password reset failed",
+                "The existing verifier was not changed.\n\n" + str(exc),
+                parent=self,
+            )
+            return
+        logging.warning(
+            "Local master-password reset requested; previous verifier backed up to %s",
+            backup,
+        )
+        messagebox.showinfo(
+            "Local access reset",
+            "The previous verifier was safely backed up. Restart MySQL IDLE and create "
+            "a new master password. Your MySQL account and databases are unchanged.",
+            parent=self,
+        )
+        self.destroy()
+
+
 # --------------------------------------------------------------------------
 # Serialized database worker
 # --------------------------------------------------------------------------
@@ -3069,6 +3217,46 @@ class MySQLIDLE:
             self.root.after_idle(
                 lambda defaults=retry_defaults: self.connect_dialog(defaults_override=defaults)
             )
+
+    def startup_authenticate(self):
+        """Run one-time connection setup or the returning-user master-only unlock."""
+        try:
+            password_record = load_password_record(MASTER_PASSWORD_PATH)
+        except (OSError, ValueError) as exc:
+            logging.exception("Could not load the MySQL IDLE master-password verifier")
+            messagebox.showerror(
+                "Master password unavailable",
+                "The master-password record could not be read. Startup is blocked; "
+                "the password will not be reset automatically.\n\n" + str(exc),
+                parent=self.root,
+            )
+            self.on_close()
+            return False
+
+        if password_record is None:
+            # First run: create/confirm the master password and configure the first
+            # database connection on the existing setup form.
+            self.connect_dialog()
+            return self.master_authenticated
+
+        # Returning user: do not show or require any MySQL host, user, or account
+        # password fields until the user explicitly chooses File > Connect.
+        dialog = MasterPasswordDialog(self.root, password_record)
+        if not dialog.authenticated:
+            self.on_close()
+            return False
+
+        self.master_authenticated = True
+        self.startup_connect_pending = False
+        self._startup_reveal_pending = False
+        self._startup_retry_defaults = None
+        self._pending_startup_connect_error = None
+        self.root.deiconify()
+        self.root.lift()
+        self.update_status()
+        self.hint_var.set("Unlocked. Use File → Connect when you are ready to connect to MySQL.")
+        self.text.focus_set()
+        return True
 
     def connect_dialog(self, defaults_override=None):
         defaults = {
@@ -4883,9 +5071,9 @@ def main():
         root.withdraw()
         _apply_window_icon(root)
         app = MySQLIDLE(root)
-        # Keep the shell hidden until the single Connect to MySQL page completes
-        # its local master-password check and database connection form.
-        root.after_idle(app.connect_dialog)
+        # First run creates the master password and configures the initial DB
+        # connection. Returning users see only the dedicated master-password unlock.
+        root.after_idle(app.startup_authenticate)
         root.mainloop()
     except Exception as exc:
         logging.exception("Fatal application startup/runtime error")

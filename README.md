@@ -131,8 +131,9 @@ The APK is signed and the release workflow checks its signature, target API, per
 1. Download `MySQLIDLE-Setup.exe` from the [latest successful GitHub release](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases).
 2. Run the installer. The default installation is under your Windows user's local application-data programs directory and is designed for per-user installation.
 3. Use the Start Menu or desktop shortcut to launch **MySQL IDLE**. The branded **Connect to MySQL** page opens automatically.
-4. On first launch, create a master password and re-enter the same password in the confirmation field immediately below it. Then fill in the MySQL/MariaDB connection fields and select **Connect**.
-5. On later launches, only the compact **Connect to MySQL** dialog appears initially. Enter the master password there and select **Connect**; the large SQL workspace stays hidden until the database server accepts the connection. If the connection fails, the compact dialog reopens with the connection details so you can correct them without exposing the workspace. There is no separate unlock window.
+4. On first launch, create and confirm your master password, then enter the initial MySQL/MariaDB connection details and select **Connect**.
+5. On every later launch, a dedicated **Unlock MySQL IDLE** window asks only for your master password. After successful verification, the main workspace opens immediately without asking for MySQL host, username, or database password.
+6. Connect when ready using **File → Connect** (or **Ctrl+N**). Your saved host, port, username, database, and TLS preferences are prefilled; enter the MySQL account password at connection time because it is never stored by the app.
 
 Alternative packages:
 
@@ -174,13 +175,14 @@ Tkinter normally comes with the standard Windows Python installer. If your Pytho
 
 ## First launch and master password
 
-MySQL IDLE opens the **Connect to MySQL** window first. The master-password controls are inside this same window, so there is no separate startup sign-in dialog.
+The desktop app uses a two-stage startup flow.
 
-- **First launch:** create a master password of at least 10 characters, then enter the same password again in the confirmation field directly below it.
-- **Later launches:** the compact **Connect to MySQL** dialog is the only window shown at startup. Enter the saved master password; the main SQL workspace remains hidden until the database connection succeeds.
-- **Connection failure:** the compact dialog returns with the connection fields prefilled so you can fix the host, account password, port, or optional TLS settings and retry.
+- **First launch:** create a master password of at least 10 characters and confirm it. The first-run setup then asks for the initial MySQL/MariaDB connection details.
+- **Every later launch:** the dedicated **Unlock MySQL IDLE** window asks only for the existing master password. It contains no database host, username, database, or MySQL account-password fields. After successful verification, the main workspace opens immediately in a disconnected state.
+- **Connect when ready:** use **File → Connect** or **Ctrl+N** to open the separate database connection form. Saved non-secret connection preferences are prefilled, and the MySQL account password is requested when connecting. It is never stored in settings.
+- **Connection failure:** after unlock, a failed manual database connection does not lock or hide the main workspace. The error is reported in the shell and you can reopen **File → Connect** to retry.
 - The master password is used to unlock MySQL IDLE and to authenticate Android pairing. Only a salted PBKDF2-HMAC-SHA256 verifier is stored, not the password itself.
-- The **MySQL account password** field is separate: it must contain the password configured for the MySQL/MariaDB user. The master password is not sent to MySQL as a database credential.
+- The **MySQL account password** remains separate. The master password is never sent to MySQL as a database credential.
 
 Keep both passwords safe. There is no plaintext master password to recover from the application's settings files.
 
@@ -188,11 +190,10 @@ Keep both passwords safe. There is no plaintext master password to recover from 
 
 ## Connect to MySQL or MariaDB
 
-1. Start MySQL IDLE. The **Connect to MySQL** window opens automatically.
-2. Enter the **MySQL IDLE master password** at the top of that window. On first launch, create and confirm it there; on later launches, enter the existing master password.
-3. Enter the MySQL server host, port (usually `3306`), username, the **MySQL account password**, and optional default database.
-4. Select **Connect**. The app checks the master password locally, then uses the MySQL account credentials to connect to the database. No separate unlock window is shown.
-5. To connect to a different database later, use **File → Connect** or press `Ctrl+N`.
+1. Start MySQL IDLE and unlock it with your master password. On first launch, master-password creation is part of the initial setup.
+2. After the workspace opens, use **File → Connect** or press `Ctrl+N`.
+3. Enter the MySQL server host, port (usually `3306`), username, the **MySQL account password**, and optional default database. Saved non-secret settings are prefilled.
+4. Select **Connect**. The app uses the MySQL account credentials for the database connection; the master password is not used as the MySQL credential.
 
 
 ### TLS options
