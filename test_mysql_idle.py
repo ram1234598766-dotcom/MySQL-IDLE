@@ -30,6 +30,51 @@ import result_comparison
 from result_comparison import compare_result_spools
 
 
+class MobileCompanionMenuStateTests(unittest.TestCase):
+    class FakeMenu:
+        def __init__(self):
+            self.calls = []
+
+        def entryconfig(self, index, **options):
+            self.calls.append((index, options))
+
+    def test_start_enables_only_mobile_companion_commands(self):
+        menu = self.FakeMenu()
+        mysql_idle._set_mobile_companion_menu_state(
+            menu, companion_enabled=True, stop_enabled=True
+        )
+        self.assertEqual(menu.calls, [
+            (mysql_idle.MOBILE_COMPANION_MENU_INDEX, {"state": mysql_idle.tk.NORMAL}),
+            (mysql_idle.STOP_MOBILE_COMPANION_MENU_INDEX, {"state": mysql_idle.tk.NORMAL}),
+        ])
+        self.assertNotIn(1, [index for index, _options in menu.calls])
+        self.assertNotIn(0, [index for index, _options in menu.calls])
+
+    def test_stopping_disables_mobile_actions_and_finished_state_restores_start(self):
+        menu = self.FakeMenu()
+        mysql_idle._set_mobile_companion_menu_state(
+            menu, companion_enabled=False, stop_enabled=False
+        )
+        mysql_idle._set_mobile_companion_menu_state(
+            menu, companion_enabled=True, stop_enabled=False
+        )
+        self.assertEqual(menu.calls, [
+            (2, {"state": mysql_idle.tk.DISABLED}),
+            (3, {"state": mysql_idle.tk.DISABLED}),
+            (2, {"state": mysql_idle.tk.NORMAL}),
+            (3, {"state": mysql_idle.tk.DISABLED}),
+        ])
+
+    def test_menu_destroyed_during_shutdown_is_ignored(self):
+        class ClosingMenu:
+            def entryconfig(self, index, **options):
+                raise mysql_idle.tk.TclError("application is closing")
+
+        mysql_idle._set_mobile_companion_menu_state(
+            ClosingMenu(), companion_enabled=False, stop_enabled=False
+        )
+
+
 class GridClipboardTests(unittest.TestCase):
     def test_full_result_row_reader_returns_untruncated_quoted_and_unicode_values(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_full_cell_") as tmp:
