@@ -198,7 +198,7 @@ Keep both passwords safe. If the master password is lost, the encrypted MySQL cr
 
 MySQL IDLE supports two persistent layouts. Choose **Experience → Beginner experience** or **Experience → Developer experience** from the menu bar. The selection is saved in your local settings and can be changed at any time.
 
-- **Beginner experience** is the guided starting layout. It replaces the dense action toolbar with four clear actions: connect to MySQL, explore tables, insert a safe example query, and open the SQL basics guide. The guide explains connecting, browsing schemas, writing a query, opening the SQL Workspace, and reviewing high-impact changes.
+- **Beginner experience** is the guided starting layout. It replaces the dense action toolbar with five clear actions: connect to MySQL, choose a database, explore tables, insert a safe example query, and open the SQL basics guide. The guide explains connecting, browsing schemas, writing a query, opening the SQL Workspace, and reviewing high-impact changes.
 - **Developer experience** restores the full action toolbar for SQL scripts, formatting, EXPLAIN, dashboards, schema tools, Feature Governance and the mobile companion.
 - **No capabilities are removed.** The File, Edit, Results, Database, View, Options and Tools menus remain available in both layouts, including advanced controls.
 - The tabbed **SQL Workspace** also displays a beginner tip when Beginner experience is selected. Completion, validation, formatting, multi-tab editing and guarded execution remain available.
