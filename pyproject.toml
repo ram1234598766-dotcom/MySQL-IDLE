@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mysql-idle"
-version = "3.1.0"
+version = "3.3.0"
 description = "A desktop SQL workspace for MySQL and MariaDB with an optional authenticated Android companion."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -22,6 +22,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Database",
   "Topic :: Database :: Front-Ends",
 ]
