@@ -1,4 +1,4 @@
-# MySQL IDLE 3.3
+# MySQL IDLE 3.4
 
 **An advanced desktop SQL workspace for MySQL and MariaDB, with an optional authenticated Android companion.**
 
@@ -40,7 +40,10 @@ This release adds a bounded Schema Explorer and read-only query-plan diagnostics
 ### Desktop SQL workspace
 
 - Connect to MySQL or MariaDB with a host, port, username, and database.
+- Save up to 20 named connection profiles with host, port, username, database, and TLS settings. Profiles never store MySQL account passwords; enter the password when connecting.
 - Enter multi-line SQL in a prompt-driven shell with syntax highlighting and completion for SQL keywords, databases, tables, and columns.
+- Open **Tools → SQL Workspace** (or **Ctrl+Shift+N**) for multiple independent SQL editor tabs, tab-aware unsaved-change prompts, explicit SQL file open/save, and guarded background execution. Tabs stay in memory until you explicitly save a file.
+- Save up to 25 named SQL bookmarks locally and load them into an editor tab without executing them. Bookmark text is plain text in settings.json; the UI warns before saving. Do not store credentials or tokens.
 - Format the editable SQL input with **Ctrl+Shift+F**; keyword casing and clause layout are normalized while string literals, quoted identifiers, and comments are preserved.
 - Inspect estimated execution plans for a single read-only `SELECT` with **Database → Explain Current SELECT** or **Ctrl+Shift+E**. The app reports table access paths, chosen/candidate indexes, estimated rows, full scans, filesort, and temporary-table signals without executing the query.
 - Explore the active database's tables, columns, engines, approximate row counts, and indexes in a searchable **Database → Schema Explorer** window. Double-click a table to describe it, or preview up to 100 rows.
@@ -80,7 +83,7 @@ These controls reduce risk but do not replace least-privilege database accounts,
 
 ## Latest downloads
 
-Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.3 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
+Open the [GitHub Releases page](https://github.com/ram1234598766-dotcom/MySQL-IDLE/releases) and select the newest successful **MySQL IDLE 3.4 Build N** release. Release numbers increase as CI runs; don't rely on an older hard-coded build number. Each release includes a `SHA256SUMS` manifest.
 
 | Package | Asset filename | Intended use |
 | --- | --- | --- |
@@ -356,8 +359,9 @@ On Windows, application data is stored under:
 
 This directory contains app settings, the master-password verifier and diagnostic logs. The exact files present depend on what the application has created.
 
-- `settings.json` — connection preferences and other local settings. The MySQL password is removed before settings are written.
+- `settings.json` — connection preferences, up to 20 connection profiles (without passwords), and explicitly saved SQL bookmarks. Bookmarks are plain text; do not store secrets. The MySQL password is removed before settings are written.
 - `master_password.json` — the master-password verifier, not the master password in plaintext.
+- SQL Workspace tabs are held in memory until you explicitly save them as `.sql` files. They are not silently persisted in settings.
 - `logs\` — diagnostic logs.
 - Temporary query-result CSV files are stored for result processing and are normally cleaned up when the session/app closes.
 
