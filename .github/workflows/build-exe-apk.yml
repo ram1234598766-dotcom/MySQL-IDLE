@@ -147,8 +147,8 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "mysqlidle-smoke-appdata"
           New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
 
-          # Process survival alone does not prove a Tk app opened: the main root is
-          # intentionally withdrawn until the password/connection startup dialog appears.
+          # The PyInstaller one-file bootloader can start a child process. Probe every
+          # process running the exact executable path, not only Start-Process's PID.
           Add-Type -TypeDefinition @"
           using System;
           using System.Collections.Generic;
@@ -170,12 +170,12 @@ jobs:
               [DllImport("user32.dll", CharSet = CharSet.Unicode)]
               private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
 
-              public static string[] GetVisibleWindowTitles(uint expectedProcessId) {
+              public static string[] GetVisibleWindowTitles(uint[] expectedProcessIds) {
                   var titles = new List<string>();
                   EnumWindows((handle, state) => {
                       uint ownerProcessId;
                       GetWindowThreadProcessId(handle, out ownerProcessId);
-                      if (ownerProcessId == expectedProcessId && IsWindowVisible(handle)) {
+                      if (Array.IndexOf(expectedProcessIds, ownerProcessId) >= 0 && IsWindowVisible(handle)) {
                           var title = new StringBuilder(512);
                           GetWindowText(handle, title, title.Capacity);
                           titles.Add(title.ToString());
@@ -189,8 +189,8 @@ jobs:
 
           $expectedTitles = @("MySQL IDLE", "Connect to MySQL", "Unlock MySQL IDLE")
           $executables = @(
-            (Resolve-Path "dist\mysql_idle\mysql_idle.exe").Path,
-            (Resolve-Path "dist\MySQLIDLE_Portable.exe").Path
+            (Resolve-Path "dist\\mysql_idle\\mysql_idle.exe").Path,
+            (Resolve-Path "dist\\MySQLIDLE_Portable.exe").Path
           )
           foreach ($exe in $executables) {
             Write-Host "Launching packaged app: $exe"
@@ -198,24 +198,39 @@ jobs:
             $matchedTitle = $null
             $visibleTitles = @()
             try {
-              for ($second = 0; $second -lt 20; $second++) {
+              for ($second = 0; $second -lt 25; $second++) {
                 Start-Sleep -Seconds 1
-                $process.Refresh()
-                if ($process.HasExited) {
-                  throw "Application exited during startup (code $($process.ExitCode)): $exe"
+                $processes = @(
+                  Get-CimInstance -ClassName Win32_Process -Filter "Name = '$([IO.Path]::GetFileName($exe))'" |
+                    Where-Object {
+                      $_.ExecutablePath -and
+                      [string]::Equals($_.ExecutablePath, $exe, [StringComparison]::OrdinalIgnoreCase)
+                    }
+                )
+                if ($processes.Count -eq 0) {
+                  throw "Application exited before a startup window appeared: $exe"
                 }
-                $visibleTitles = [MysqlIdleWindowProbe]::GetVisibleWindowTitles([uint32]$process.Id)
+                $processIds = [uint32[]]@($processes | ForEach-Object { [uint32]$_.ProcessId })
+                $visibleTitles = [MysqlIdleWindowProbe]::GetVisibleWindowTitles($processIds)
                 $matchedTitle = $visibleTitles |
                   Where-Object { $expectedTitles -contains $_ } |
                   Select-Object -First 1
                 if ($matchedTitle) { break }
               }
               if (-not $matchedTitle) {
-                throw "Application process stayed alive but no expected startup window appeared. Visible windows: $($visibleTitles -join ', ')"
+                throw "Application process remained active but no expected startup window appeared. Visible windows: $($visibleTitles -join ', ')"
               }
               Write-Host "Visible startup window '$matchedTitle' verified: $exe"
             } finally {
-              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+              # Kill both the original bootloader and any child process launched by
+              # PyInstaller's one-file extraction mode.
+              & taskkill.exe /PID $process.Id /T /F 2>$null | Out-Null
+              Get-CimInstance -ClassName Win32_Process -Filter "Name = '$([IO.Path]::GetFileName($exe))'" |
+                Where-Object {
+                  $_.ExecutablePath -and
+                  [string]::Equals($_.ExecutablePath, $exe, [StringComparison]::OrdinalIgnoreCase)
+                } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             }
           }
       - name: Sign Windows application executables
