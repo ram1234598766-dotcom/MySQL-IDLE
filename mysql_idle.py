@@ -55,6 +55,11 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sql_formatter import format_sql
 from sql_workspace import SQLWorkspaceWindow, sanitize_sql_bookmarks
+from database_backup import write_database_backup
+from database_tools import (
+    MAX_COMPARE_TABLES, MAX_COMPARE_COLUMNS, SchemaComparisonError,
+    build_schema_comparison, quote_identifier as quote_schema_identifier,
+)
 from query_intelligence import (
     MAX_SCHEMA_TABLES, MAX_SCHEMA_COLUMNS, MAX_SCHEMA_INDEX_ROWS,
     QueryIntelligenceError, build_explain_sql, build_schema_snapshot,
@@ -1174,6 +1179,10 @@ class DatabaseWorker(threading.Thread):
                     self._explain_query(payload)
                 elif kind == "schema":
                     self._load_schema_snapshot()
+                elif kind == "backup":
+                    self._backup_database(payload)
+                elif kind == "schema_compare":
+                    self._compare_schemas(payload)
             except Exception as exc:
                 logging.exception("Database worker operation %s failed", kind)
                 self.output(fmt_error(exc) + "\n", "error")
@@ -1387,6 +1396,106 @@ class DatabaseWorker(threading.Thread):
             indexes = cur.fetchall()
         snapshot = build_schema_snapshot(database, tables, columns, indexes)
         self.emit("schema_result", snapshot)
+
+    def _backup_database(self, payload):
+        """Export a logical backup on the serialized database worker thread."""
+        if self.conn is None:
+            raise RuntimeError("Not connected. Connect to MySQL before creating a backup.")
+        database = str((payload or {}).get("database") or "")
+        destination = str((payload or {}).get("path") or "")
+        if not database or not destination:
+            raise ValueError("A database and backup destination are required.")
+        self.output(f"Starting logical backup of {database!r}...\\n", "info")
+        result = write_database_backup(
+            self.conn,
+            database,
+            destination,
+            data_cursor_class=pymysql.cursors.SSCursor,
+            progress=lambda update: self.emit("backup_progress", update),
+        )
+        self.emit("backup_result", result)
+        self.output(
+            f"Backup complete: {result['tables']} table(s), {result['views']} view(s), "
+            f"{result['rows']:,} row(s), {result['bytes']:,} bytes.\\n",
+            "ok",
+        )
+
+    def _read_schema_compare_metadata(self, database):
+        """Read a bounded BASE TABLE + COLUMN metadata snapshot, with no DDL/DML."""
+        database_sql = quote_schema_identifier(str(database or ""))
+        with self.conn.cursor() as cur:
+            cur.execute(
+                "SELECT TABLE_NAME FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA=%s AND TABLE_TYPE='BASE TABLE' "
+                "ORDER BY TABLE_NAME LIMIT %s",
+                (database, MAX_COMPARE_TABLES + 1),
+            )
+            table_rows = cur.fetchall()
+            if len(table_rows) > MAX_COMPARE_TABLES:
+                raise SchemaComparisonError(
+                    f"Database {database!r} exceeds the {MAX_COMPARE_TABLES:,}-table comparison limit."
+                )
+            tables = [str(row[0]) for row in table_rows]
+            cur.execute(
+                "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, "
+                "EXTRA, CHARACTER_SET_NAME, COLLATION_NAME, GENERATION_EXPRESSION, COLUMN_COMMENT "
+                "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s "
+                "ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT %s",
+                (database, MAX_COMPARE_COLUMNS + 1),
+            )
+            column_rows = cur.fetchall()
+        if len(column_rows) > MAX_COMPARE_COLUMNS:
+            raise SchemaComparisonError(
+                f"Database {database!r} exceeds the {MAX_COMPARE_COLUMNS:,}-column comparison limit."
+            )
+        columns = {}
+        for row in column_rows:
+            table = str(row[0])
+            columns.setdefault(table, []).append({
+                "name": str(row[1]),
+                "column_type": str(row[2] or ""),
+                "nullable": str(row[3] or ""),
+                "default": row[4],
+                "extra": str(row[5] or ""),
+                "character_set": row[6],
+                "collation": row[7],
+                "generation_expression": row[8],
+                "comment": row[9],
+            })
+        return {"tables": tables, "columns": columns, "database_sql": database_sql}
+
+    def _compare_schemas(self, payload):
+        """Read two schemas on the active connection and emit an additive SQL preview."""
+        if self.conn is None:
+            raise RuntimeError("Not connected. Connect to MySQL before comparing schemas.")
+        source_database = str((payload or {}).get("source_database") or "")
+        target_database = str((payload or {}).get("target_database") or "")
+        if not source_database or not target_database:
+            raise ValueError("Both source and target database names are required.")
+        if source_database.casefold() == target_database.casefold():
+            raise SchemaComparisonError("Choose two different database names to compare.")
+        source = self._read_schema_compare_metadata(source_database)
+        target = self._read_schema_compare_metadata(target_database)
+        source_only = sorted(set(source["tables"]) - set(target["tables"]))
+        create_statements = {}
+        with self.conn.cursor() as cur:
+            for table in source_only:
+                cur.execute(
+                    f"SHOW CREATE TABLE {source['database_sql']}.{quote_schema_identifier(table)}"
+                )
+                row = cur.fetchone()
+                if row and len(row) > 1 and isinstance(row[1], str):
+                    create_statements[table] = row[1]
+        result = build_schema_comparison(
+            source_database,
+            target_database,
+            source_tables=source["tables"],
+            target_tables=target["tables"],
+            source_columns=source["columns"],
+            target_columns=target["columns"],
+            source_create_statements=create_statements,
+        )
+        self.emit("schema_compare_result", result)
 
     def _run_query_batch(self, statements, stop_on_error=False, echo=False, script_name=None,
                          approved_statements=None):
