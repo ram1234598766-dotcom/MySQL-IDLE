@@ -90,8 +90,8 @@ except Exception as _pymysql_exc:  # Show a friendly first-run error for source 
 APP_NAME = "MySQL IDLE"
 APP_VERSION = "3.5"
 
-# Keep these indexes aligned with the Tools menu created in MySQLIdleApp.
-# Index 1 is a separator; applying a state to it raises TclError: unknown option "-state".
+# Tools menu order: 0=SQL Workspace, 1=separator, 2=Mobile Companion, 3=Stop Mobile Companion.
+# A separator does not support a state option and raises TclError: unknown option "-state".
 MOBILE_COMPANION_MENU_INDEX = 2
 STOP_MOBILE_COMPANION_MENU_INDEX = 3
 
