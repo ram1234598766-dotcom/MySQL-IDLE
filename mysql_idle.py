@@ -44,6 +44,7 @@ import os
 import queue
 import re
 import shutil
+import zipfile
 import sys
 import tempfile
 import threading
@@ -401,6 +402,136 @@ def export_csv_result_to_json(source_path, destination_path, columns):
             output.write("\n]\n")
             output.flush()
             os.fsync(output.fileno())
+        os.replace(temp_path, destination)
+        temp_path = None
+        return destination
+    finally:
+        csv.field_size_limit(previous_field_limit)
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
+def _xlsx_column_name(index):
+    """Convert a one-based column index to an Excel A1 column label."""
+    if not 1 <= index <= 16384:
+        raise ValueError("Excel worksheets support at most 16,384 columns.")
+    chars = []
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        chars.append(chr(65 + remainder))
+    return "".join(reversed(chars))
+
+
+def _xlsx_safe_text(value):
+    """Return XML 1.0-safe text while enforcing Excel's cell text limit."""
+    text = str(value)
+    text = "".join(
+        char for char in text
+        if ord(char) in (9, 10, 13)
+        or 0x20 <= ord(char) <= 0xD7FF
+        or 0xE000 <= ord(char) <= 0xFFFD
+        or 0x10000 <= ord(char) <= 0x10FFFF
+    )
+    if len(text.encode("utf-16-le")) // 2 > 32767:
+        raise ValueError("A cell exceeds Excel's 32,767-character limit.")
+    return text
+
+
+def export_csv_result_to_xlsx(source_path, destination_path, columns):
+    """Stream the complete CSV-spooled result into a minimal, safe XLSX workbook."""
+    source = os.path.normcase(os.path.realpath(os.fspath(source_path)))
+    destination = Path(destination_path)
+    target_identity = os.path.normcase(os.path.realpath(os.fspath(destination)))
+    if source == target_identity:
+        raise ValueError("The Excel destination must be different from the temporary result file.")
+    if len(columns) > 16384:
+        raise ValueError("Excel worksheets support at most 16,384 columns.")
+
+    temp_fd, temp_path = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent)
+    )
+    os.close(temp_fd)
+    previous_field_limit = csv.field_size_limit()
+
+    def write_cell(sheet, column_index, row_index, value):
+        reference = f"{_xlsx_column_name(column_index)}{row_index}"
+        safe = html.escape(_xlsx_safe_text(value), quote=False)
+        payload = (
+            f'<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">'
+            f'{safe}</t></is></c>'
+        )
+        sheet.write(payload.encode("utf-8"))
+
+    try:
+        try:
+            csv.field_size_limit(2**31 - 1)
+        except OverflowError:
+            csv.field_size_limit(2**30)
+        with zipfile.ZipFile(
+            temp_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+        ) as workbook:
+            workbook.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                '<Default Extension="xml" ContentType="application/xml"/>'
+                '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                '</Types>',
+            )
+            workbook.writestr(
+                "_rels/.rels",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                '</Relationships>',
+            )
+            workbook.writestr(
+                "xl/workbook.xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<sheets><sheet name="Query Result" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            )
+            workbook.writestr(
+                "xl/_rels/workbook.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+                '</Relationships>',
+            )
+            with workbook.open("xl/worksheets/sheet1.xml", mode="w") as sheet:
+                sheet.write(
+                    b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                )
+                sheet.write(b'<row r="1">')
+                for column_index, column in enumerate(columns, 1):
+                    write_cell(sheet, column_index, 1, "" if column is None else column)
+                sheet.write(b'</row>')
+                with open(source_path, "r", newline="", encoding="utf-8-sig") as source_file:
+                    reader = csv.reader(source_file)
+                    next(reader, None)
+                    row_index = 2
+                    for row in reader:
+                        if row_index > 1048576:
+                            raise ValueError("Excel worksheets support at most 1,048,576 rows including the header.")
+                        values = row[:len(columns)]
+                        if len(values) < len(columns):
+                            values.extend([""] * (len(columns) - len(values)))
+                        sheet.write(f'<row r="{row_index}">'.encode("ascii"))
+                        for column_index, value in enumerate(values, 1):
+                            write_cell(sheet, column_index, row_index, value)
+                        sheet.write(b'</row>')
+                        row_index += 1
+                sheet.write(b'</sheetData></worksheet>')
+        with open(temp_path, "rb+") as finished:
+            finished.flush()
+            os.fsync(finished.fileno())
         os.replace(temp_path, destination)
         temp_path = None
         return destination
@@ -1949,6 +2080,7 @@ class MySQLIDLE:
         file_m.add_command(label="Save Shell Log...", accelerator="Ctrl+S", command=self.save_log)
         file_m.add_command(label="Save Last Result as CSV...", command=self.save_csv)
         file_m.add_command(label="Save Last Result as JSON...", command=self.save_json)
+        file_m.add_command(label="Save Last Result as Excel...", command=self.save_xlsx)
         file_m.add_separator()
         file_m.add_command(label="Exit", accelerator="Ctrl+Q", command=self.on_close)
         bar.add_cascade(label="File", menu=file_m)
@@ -3716,6 +3848,28 @@ class MySQLIDLE:
             return
         self.with_output(lambda: self.write(
             f"Saved {result['row_count']} row(s) to {path} as JSON\n", "ok"
+        ))
+
+
+    def save_xlsx(self):
+        """Export every row of the current result to an Excel workbook."""
+        if not self.last_result:
+            self.with_output(lambda: self.write("No result to save yet - run a SELECT first.\\n", "info"))
+            return
+        result = dict(self.last_result)
+        path = filedialog.asksaveasfilename(
+            title="Save Last Result as Excel", parent=self.root, defaultextension=".xlsx",
+            filetypes=[("Excel workbook", "*.xlsx"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            export_csv_result_to_xlsx(result["path"], path, result["columns"])
+        except (OSError, csv.Error, ValueError, TypeError, zipfile.BadZipFile) as exc:
+            messagebox.showerror("Cannot save Excel workbook", str(exc), parent=self.root)
+            return
+        self.with_output(lambda: self.write(
+            f"Saved {result['row_count']} row(s) to {path} as Excel\\n", "ok"
         ))
 
     # ------------------------------------------------------------ grid window --
