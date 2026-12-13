@@ -270,7 +270,7 @@ class MainActivity : Activity() {
         val host = parsed?.host?.lowercase().orEmpty()
         val fingerprint = normalizeFingerprint(rawFingerprint)
         if (parsed == null || parsed.scheme?.lowercase() != "https" ||
-            host.isBlank() || !isPrivateLanHost(host) || parsed.rawUserInfo != null ||
+            host.isBlank() || !CompanionHostPolicy.isPrivateLanHost(host) || parsed.rawUserInfo != null ||
             parsed.rawPath !in listOf("", "/") || parsed.rawQuery != null ||
             parsed.rawFragment != null || parsed.port !in 1..65535) {
             showConnectScreen(
@@ -296,18 +296,6 @@ class MainActivity : Activity() {
     private fun normalizeFingerprint(raw: String): String? {
         val compact = raw.trim().replace(Regex("[:\\-\\s]"), "")
         return compact.uppercase().takeIf { it.matches(Regex("^[0-9A-F]{64}$")) }
-    }
-
-    private fun isPrivateLanHost(host: String): Boolean {
-        if (host == "localhost") return true
-        val parts = host.split(".")
-        if (parts.size != 4) return false
-        val octets = parts.map { it.toIntOrNull() ?: return false }
-        if (octets.any { it !in 0..255 }) return false
-        val a = octets[0]
-        val b = octets[1]
-        return a == 10 || a == 127 || (a == 192 && b == 168) ||
-            (a == 172 && b in 16..31) || (a == 169 && b == 254)
     }
 
     private fun certificateFingerprint(error: SslError): String? = runCatching {

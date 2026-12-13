@@ -356,6 +356,9 @@ jobs:
           gradle-version: "9.8.1"
       - name: Install Android platform and build tools
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Run Android LAN address policy unit tests
+        working-directory: android-app
+        run: gradle --no-daemon testDebugUnitTest
       - name: Report Android signing readiness
         if: github.event_name != 'pull_request'
         shell: bash
