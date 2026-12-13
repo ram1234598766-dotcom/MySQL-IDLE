@@ -51,6 +51,10 @@ def render_add_column_definition(column):
     generation = str(column.get("generation_expression") or "").strip()
 
     parts = [name]
+    if column.get("key"):
+        raise SchemaComparisonError(
+            f"Column key {column.get('key')!r} requires an index/constraint plan; review manually."
+        )
     if generation:
         if not re.fullmatch(r"[\w\s().,'+*/%<>=!|&^~-]+", generation, re.UNICODE):
             raise SchemaComparisonError("Generated-column expression needs manual review.")
@@ -116,6 +120,7 @@ def _definition_signature(column):
         re.sub(r"\s+", " ", str(column.get("column_type") or "").strip().casefold()),
         str(column.get("nullable") or "").casefold(),
         str(column.get("extra") or "").casefold(),
+        str(column.get("key") or "").casefold(),
         str(column.get("generation_expression") or "").strip(),
         str(column.get("character_set") or "").casefold(),
         str(column.get("collation") or "").casefold(),
