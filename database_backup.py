@@ -130,7 +130,7 @@ def write_database_backup(connection, database: str, destination, *,
                     raise DatabaseBackupError("The database default collation name was not valid.")
                 write(
                     f"CREATE DATABASE IF NOT EXISTS {database_sql} "
-                    f"DEFAULT CHARACTER SET {default_charset} COLLATE {default_collation};\\n"
+                    f"DEFAULT CHARACTER SET {default_charset} COLLATE {default_collation};\n"
                 )
                 write(f"USE {database_sql};\n\n")
 
