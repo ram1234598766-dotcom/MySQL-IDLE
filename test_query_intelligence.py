@@ -72,3 +72,26 @@ class SchemaSnapshotTests(unittest.TestCase):
         self.assertEqual(len(snapshot["tables"]), 1)
         self.assertEqual(snapshot["columns"]["users"][0]["name"], "id")
         self.assertTrue(next(x for x in snapshot["indexes"]["users"] if x["name"] == "PRIMARY")["unique"])
+
+
+    def test_includes_foreign_key_relationships_for_er_diagrams(self):
+        snapshot = build_schema_snapshot(
+            "sales",
+            [("orders", "BASE TABLE", "InnoDB", 10),
+             ("customers", "BASE TABLE", "InnoDB", 4)],
+            [("orders", "customer_id", "bigint", "NO", "MUL", None, ""),
+             ("customers", "id", "bigint", "NO", "PRI", None, "auto_increment")],
+            [],
+            [("orders", "fk_orders_customer", "customer_id", 1,
+              "sales", "customers", "id")],
+        )
+        self.assertEqual(len(snapshot["foreign_keys"]), 1)
+        relation = snapshot["foreign_keys"][0]
+        self.assertEqual(relation["table"], "orders")
+        self.assertEqual(relation["column"], "customer_id")
+        self.assertEqual(relation["referenced_table"], "customers")
+        self.assertEqual(relation["referenced_column"], "id")
+
+    def test_schema_snapshot_without_foreign_keys_remains_backward_compatible(self):
+        snapshot = build_schema_snapshot("empty", [], [], [])
+        self.assertEqual(snapshot["foreign_keys"], [])
