@@ -140,12 +140,54 @@ jobs:
       - name: Build portable single-file EXE
         shell: pwsh
         run: '& $env:MYSQLIDLE_PYTHON -m PyInstaller --clean --noconfirm mysql_idle_portable.spec'
-      - name: Smoke-test packaged Windows executables
+      - name: Smoke-test packaged Windows executables and visible startup window
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "mysqlidle-smoke-appdata"
           New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
+
+          # Process survival alone does not prove a Tk app opened: the main root is
+          # intentionally withdrawn until the password/connection startup dialog appears.
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+          using System.Text;
+
+          public static class MysqlIdleWindowProbe {
+              private delegate bool EnumWindowsProc(IntPtr handle, IntPtr state);
+
+              [DllImport("user32.dll")]
+              private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr state);
+
+              [DllImport("user32.dll")]
+              private static extern bool IsWindowVisible(IntPtr handle);
+
+              [DllImport("user32.dll")]
+              private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
+
+              public static string[] GetVisibleWindowTitles(uint expectedProcessId) {
+                  var titles = new List<string>();
+                  EnumWindows((handle, state) => {
+                      uint ownerProcessId;
+                      GetWindowThreadProcessId(handle, out ownerProcessId);
+                      if (ownerProcessId == expectedProcessId && IsWindowVisible(handle)) {
+                          var title = new StringBuilder(512);
+                          GetWindowText(handle, title, title.Capacity);
+                          titles.Add(title.ToString());
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+                  return titles.ToArray();
+              }
+          }
+          "@
+
+          $expectedTitles = @("MySQL IDLE", "Connect to MySQL", "Unlock MySQL IDLE")
           $executables = @(
             (Resolve-Path "dist\mysql_idle\mysql_idle.exe").Path,
             (Resolve-Path "dist\MySQLIDLE_Portable.exe").Path
@@ -153,15 +195,25 @@ jobs:
           foreach ($exe in $executables) {
             Write-Host "Launching packaged app: $exe"
             $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+            $matchedTitle = $null
+            $visibleTitles = @()
             try {
-              for ($second = 0; $second -lt 15; $second++) {
+              for ($second = 0; $second -lt 20; $second++) {
                 Start-Sleep -Seconds 1
                 $process.Refresh()
                 if ($process.HasExited) {
                   throw "Application exited during startup (code $($process.ExitCode)): $exe"
                 }
+                $visibleTitles = [MysqlIdleWindowProbe]::GetVisibleWindowTitles([uint32]$process.Id)
+                $matchedTitle = $visibleTitles |
+                  Where-Object { $expectedTitles -contains $_ } |
+                  Select-Object -First 1
+                if ($matchedTitle) { break }
               }
-              Write-Host "Startup smoke test passed: $exe"
+              if (-not $matchedTitle) {
+                throw "Application process stayed alive but no expected startup window appeared. Visible windows: $($visibleTitles -join ', ')"
+              }
+              Write-Host "Visible startup window '$matchedTitle' verified: $exe"
             } finally {
               Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
             }
