@@ -68,6 +68,16 @@ class SQLStatementLocatorTests(unittest.TestCase):
         self.assertIsNone(sql_statement_span_at_offset("-- just a note", 4))
         self.assertIsNone(sql_statement_span_at_offset("/* note */ ;", 2))
 
+    def test_locator_trims_outer_whitespace_but_preserves_leading_comments(self):
+        source = "  \n-- keep this comment\nSELECT 1;  \n"
+        span = sql_statement_span_at_offset(source, source.index("SELECT") + 2)
+        self.assertEqual(source[span[0]:span[1]], "-- keep this comment\nSELECT 1;")
+
+        trailing = "SELECT 2  \n"
+        final_span = sql_statement_span_at_offset(trailing, len(trailing))
+        self.assertEqual(source[span[0]:span[1]], "-- keep this comment\nSELECT 1;")
+        self.assertEqual(trailing[final_span[0]:final_span[1]], "SELECT 2")
+
     def test_locator_validates_source_and_cursor_offsets(self):
         with self.assertRaises(TypeError):
             sql_statement_span_at_offset(None, 0)

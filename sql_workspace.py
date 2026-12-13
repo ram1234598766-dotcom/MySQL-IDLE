@@ -352,6 +352,16 @@ def _sql_segment_has_code(segment):
     return False
 
 
+def _trim_sql_span(source, span):
+    """Trim only surrounding whitespace; retain leading/trailing SQL comments."""
+    start, end = span
+    while start < end and source[start].isspace():
+        start += 1
+    while end > start and source[end - 1].isspace():
+        end -= 1
+    return start, end
+
+
 def sql_statement_span_at_offset(source, cursor_offset):
     """Return the offsets of the SQL statement containing the caret."""
     if not isinstance(source, str):
@@ -415,13 +425,13 @@ def sql_statement_span_at_offset(source, cursor_offset):
 
     candidate = spans[containing_index]
     if _sql_segment_has_code(source[candidate[0]:candidate[1]]):
-        return candidate
+        return _trim_sql_span(source, candidate)
     for span in spans[containing_index + 1:]:
         if _sql_segment_has_code(source[span[0]:span[1]]):
-            return span
+            return _trim_sql_span(source, span)
     for span in reversed(spans[:containing_index]):
         if _sql_segment_has_code(source[span[0]:span[1]]):
-            return span
+            return _trim_sql_span(source, span)
     return None
 
 
