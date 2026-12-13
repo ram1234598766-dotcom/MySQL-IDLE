@@ -1405,7 +1405,7 @@ class DatabaseWorker(threading.Thread):
         destination = str((payload or {}).get("path") or "")
         if not database or not destination:
             raise ValueError("A database and backup destination are required.")
-        self.output(f"Starting logical backup of {database!r}...\\n", "info")
+        self.output(f"Starting logical backup of {database!r}...\n", "info")
         result = write_database_backup(
             self.conn,
             database,
@@ -1416,7 +1416,7 @@ class DatabaseWorker(threading.Thread):
         self.emit("backup_result", result)
         self.output(
             f"Backup complete: {result['tables']} table(s), {result['views']} view(s), "
-            f"{result['rows']:,} row(s), {result['bytes']:,} bytes.\\n",
+            f"{result['rows']:,} row(s), {result['bytes']:,} bytes.\n",
             "ok",
         )
 
@@ -2411,10 +2411,10 @@ class MySQLIDLE:
                     )
                     messagebox.showinfo(
                         "Database backup complete",
-                        f"Saved the logical backup to:\\n{result['path']}\\n\\n"
-                        f"Tables: {result['tables']:,}\\n"
-                        f"Views: {result['views']:,}\\n"
-                        f"Rows: {result['rows']:,}\\n"
+                        f"Saved the logical backup to:\n{result['path']}\n\n"
+                        f"Tables: {result['tables']:,}\n"
+                        f"Views: {result['views']:,}\n"
+                        f"Rows: {result['rows']:,}\n"
                         f"File size: {result['bytes']:,} bytes",
                         parent=self.root,
                     )
@@ -2750,9 +2750,9 @@ class MySQLIDLE:
             return
         if not messagebox.askyesno(
             "Back up current database?",
-            f"Create a logical SQL backup of {database!r}?\\n\\n"
+            f"Create a logical SQL backup of {database!r}?\n\n"
             "The export includes base-table definitions, table data and views. "
-            "It does not include triggers, stored routines, scheduled events or users/grants.\\n\\n"
+            "It does not include triggers, stored routines, scheduled events or users/grants.\n\n"
             "The SQL file is plain text and may contain private customer data. "
             "Store it securely. The export does not change the database and generates no DROP statements. "
             "Restore should be performed into an empty database.",
@@ -2789,7 +2789,7 @@ class MySQLIDLE:
             return
         target = simpledialog.askstring(
             "Compare database schemas",
-            f"Source database: {self.current_db}\\nEnter the target database name:",
+            f"Source database: {self.current_db}\nEnter the target database name:",
             parent=self.root,
         )
         if not target or not target.strip():
@@ -2915,7 +2915,7 @@ class MySQLIDLE:
                 return
             try:
                 destination = Path(path)
-                destination.write_text(migration_sql, encoding="utf-8", newline="\\n")
+                destination.write_text(migration_sql, encoding="utf-8", newline="\n")
             except (OSError, ValueError) as exc:
                 messagebox.showerror("Save migration", str(exc), parent=win)
                 return
