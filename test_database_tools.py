@@ -68,7 +68,7 @@ class SchemaComparisonTests(unittest.TestCase):
             ))
         definition = render_add_column_definition(col(
             "changed_at", "timestamp", "YES", "CURRENT_TIMESTAMP()",
-            "on update CURRENT_TIMESTAMP()",
+            "DEFAULT_GENERATED on update CURRENT_TIMESTAMP()",
         ))
         self.assertIn("DEFAULT CURRENT_TIMESTAMP()", definition)
         self.assertIn("ON UPDATE CURRENT_TIMESTAMP()", definition)
