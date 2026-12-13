@@ -1388,9 +1388,20 @@ class DatabaseWorker(threading.Thread):
                 elif kind == "schema_compare":
                     self._compare_schemas(payload)
                 elif kind == "compare_results":
-                    report = compare_result_spools(
-                        payload["reference"], payload["current"], payload.get("key_columns")
-                    )
+                    details_path = payload.get("details_path")
+                    try:
+                        report = compare_result_spools(
+                            payload["reference"], payload["current"],
+                            payload.get("key_columns"),
+                            details_csv_path=details_path,
+                        )
+                    except Exception:
+                        if details_path:
+                            try:
+                                os.unlink(details_path)
+                            except OSError:
+                                pass
+                        raise
                     self.emit("result_comparison", report)
             except Exception as exc:
                 logging.exception("Database worker operation %s failed", kind)
@@ -3999,6 +4010,19 @@ class MySQLIDLE:
 
         def start_comparison():
             selected = [key_list.get(index) for index in key_list.curselection()]
+            try:
+                details_fd, details_path = tempfile.mkstemp(
+                    prefix="comparison_details_", suffix=".csv",
+                    dir=self.worker._temp_dir.name,
+                )
+                os.close(details_fd)
+            except OSError as exc:
+                messagebox.showerror(
+                    "Result comparison",
+                    f"Could not prepare the difference report: {exc}",
+                    parent=picker,
+                )
+                return
             picker.destroy()
             self.hint_var.set("Comparing complete result sets in the background...")
             self._queue_job(
@@ -4007,6 +4031,7 @@ class MySQLIDLE:
                     "reference": reference,
                     "current": current,
                     "key_columns": selected,
+                    "details_path": details_path,
                 },
             )
 
@@ -4099,10 +4124,48 @@ class MySQLIDLE:
             footer = "No row differences found."
         else:
             footer = f"Showing {len(report['details']):,} difference group(s)."
+        footer_frame = ttk.Frame(outer)
+        footer_frame.pack(fill=tk.X, pady=(8, 0))
         ttk.Label(
-            outer, text=footer, foreground="#64748B"
-        ).pack(anchor="w", pady=(8, 0))
-        ttk.Button(outer, text="Close", command=win.destroy).pack(anchor="e", pady=(8, 0))
+            footer_frame, text=footer, foreground="#64748B"
+        ).pack(side=tk.LEFT, anchor="w", expand=True)
+        actions = ttk.Frame(footer_frame)
+        actions.pack(side=tk.RIGHT)
+        ttk.Button(
+            actions,
+            text="Export all differences as CSV...",
+            command=lambda: self.export_comparison_details(report),
+            state=tk.NORMAL if report.get("details_path") else tk.DISABLED,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(actions, text="Close", command=win.destroy).pack(side=tk.LEFT)
+
+    def export_comparison_details(self, report):
+        """Copy the complete streamed difference report, not just visible detail rows."""
+        source = report.get("details_path")
+        if not source or not os.path.isfile(source):
+            messagebox.showerror(
+                "Export comparison",
+                "The complete comparison report is no longer available. Run the comparison again.",
+                parent=self.root,
+            )
+            return
+        path = filedialog.asksaveasfilename(
+            title="Export All Comparison Differences",
+            parent=self.root,
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            shutil.copyfile(source, path)
+        except OSError as exc:
+            messagebox.showerror("Cannot export comparison", str(exc), parent=self.root)
+            return
+        self.with_output(lambda: self.write(
+            f"Exported {report.get('detail_groups', 0):,} difference group(s) to {path}\\n",
+            "ok",
+        ))
 
     def save_csv(self):
         if not self.last_result:
