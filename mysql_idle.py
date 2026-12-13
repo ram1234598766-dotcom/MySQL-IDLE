@@ -3169,7 +3169,7 @@ class MySQLIDLE:
             ]
             for relation in foreign_keys:
                 source = node_data.get(relation.get("table"))
-                target = node_data.get(relation.get("referenced_table"))
+                target = node_data.get(relation.get("referenced_table")) if relation.get("referenced_schema") in (None, "", snapshot.get("database")) else None
                 if not source or not target:
                     continue
                 sx = source["x"] + source["width"]
