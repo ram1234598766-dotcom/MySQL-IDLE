@@ -52,6 +52,7 @@ This release adds desktop logical database backup export, read-only schema compa
 - The migration preview is never executed automatically and never generates `DROP` or `MODIFY COLUMN` statements. Keyed columns, unsupported generated defaults, and unsafe `NOT NULL` additions are left for manual review.
 - Run individual statements, multi-statement input, or a `.sql` script.
 - Inspect results in a sortable, filterable result grid with configurable column visibility. Export the complete spooled result set as CSV, JSON, or an Excel workbook (`.xlsx`) from **File**. JSON and Excel exports preserve the CSV spool's text representation rather than reconstructing database-native types.
+- Save a session-only comparison snapshot and compare a later result against it. Select one or more stable key columns to identify one-to-one changed rows, or leave keys blank for an order-independent exact-row comparison. Comparison uses a disk-backed index so complete results do not need to fit in memory.
 - Stream query results in batches to temporary CSV files so large result sets do not all need to stay in memory.
 - Keep the interface responsive while a query runs on a background worker thread.
 - Cancel the active query with `Ctrl+Break` when the connected MySQL account has permission to do so.
@@ -508,9 +509,12 @@ MySQL-IDLE/
 
 ## Known limitations
 
-- The desktop result grid is a read-only preview capped at 5,000 rows. Use its client-side filter to narrow the loaded preview and click column headings to sort; filtering does not issue additional SQL or change database records. If the result exceeds the cap, export the full streamed result from the shell rather than treating the preview as complete.\n- The desktop result grid displays at most 5,000 rows, even when the underlying result is larger. Its filter and sort controls operate on that preview only; CSV, JSON, and Excel exports read the complete spooled result set. JSON and Excel exports preserve the CSV text representation and do not reconstruct MySQL column types. Excel export is subject to the `.xlsx` format limits of 1,048,576 rows, 16,384 columns, and 32,767 UTF-16 code units per cell; values are written as literal text, not formulas.\n- Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
+- The desktop result grid is a read-only preview capped at 5,000 rows. Its client-side filter and sort controls operate on that preview only; they do not send additional SQL or change database records. CSV, JSON, and Excel exports read the complete spooled result set.
+- JSON and Excel exports preserve the CSV spool's text representation and do not reconstruct MySQL column types. The spool represents SQL NULL as an empty string, so those exports and result comparisons cannot distinguish NULL from an empty string. Excel export is subject to the .xlsx limits of 1,048,576 rows, 16,384 columns, and 32,767 UTF-16 code units per cell; values are written as literal text, not formulas.
+- Result comparison snapshots are temporary and last only for the current application session. Comparison operates on the complete spooled results using their text representation, not database-native values.
+- A stable key must uniquely identify rows for one-to-one changes to be labelled Changed. Non-unique keys are compared conservatively as exact-row additions and removals. Without selected keys, comparison is an order-independent multiset comparison. Result sets with duplicate column labels must be given unique SQL aliases before comparison.
+- Query-plan diagnostics require server support for EXPLAIN FORMAT=JSON. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual EXPLAIN.
 - Estimated row counts and optimizer access paths are estimates, not measured execution timings or guaranteed performance outcomes. Review plans against representative data before changing indexes.
-
 - The logical backup is a plain-text export, not an encrypted or point-in-time database snapshot. For the most consistent export, run it while writes to the database are paused. It includes base-table definitions/data and views, but not triggers, stored routines, scheduled events, users, or grants.
 - Backup export is limited to 5,000 database objects and 2 GiB per file. An over-limit or failed export is discarded without replacing an existing destination file.
 - MySQL IDLE 3.5 does not include an in-app restore wizard. Use a trusted MySQL/MariaDB administration tool to restore a backup into an empty database; protect the SQL file as sensitive data.
@@ -518,7 +522,7 @@ MySQL-IDLE/
 - SQL is executed using the connected database account's server-side privileges.
 - The desktop TLS compatibility default does not verify server identity unless certificate verification is enabled.
 - The Feature Governance classifier is conservative and lexical, not a complete SQL parser.
-- The MySQL `DELIMITER` command is not supported for custom-delimiter scripts.
+- The MySQL DELIMITER command is not supported for custom-delimiter scripts.
 - The mobile companion should be used only on trusted private networks; it is not designed to be publicly exposed.
 - Direct APK distribution may trigger Android/Google Play Protect warnings. Only Google can clear a Google-side classification.
 - Windows SmartScreen reputation and code-signing status depend on the published binary and signing configuration.

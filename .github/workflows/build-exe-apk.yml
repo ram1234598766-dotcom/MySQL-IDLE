@@ -138,7 +138,7 @@ jobs:
           exit 0
       - name: Compile Python modules
         shell: pwsh
-        run: '& $env:MYSQLIDLE_PYTHON -m py_compile feature_governor.py sql_formatter.py query_intelligence.py mysql_idle.py mobile_companion.py test_feature_governor.py test_sql_formatter.py test_query_intelligence.py test_mysql_idle.py test_mobile_companion.py test_packaging_branding.py'
+        run: '& $env:MYSQLIDLE_PYTHON -m py_compile feature_governor.py sql_formatter.py query_intelligence.py result_comparison.py mysql_idle.py mobile_companion.py test_feature_governor.py test_sql_formatter.py test_query_intelligence.py test_mysql_idle.py test_mobile_companion.py test_packaging_branding.py'
       - name: Build one-folder desktop app
         shell: pwsh
         run: '& $env:MYSQLIDLE_PYTHON -m PyInstaller --clean --noconfirm mysql_idle.spec'
