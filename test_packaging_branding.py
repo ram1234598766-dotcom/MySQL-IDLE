@@ -350,6 +350,8 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("Saved connection profiles", desktop)
         self.assertIn("def _save_connection_profile(self):", desktop)
         self.assertIn("self._preflight_statements(", desktop)
+        self.assertIn("not workspace.close_window()", desktop)
+        self.assertIn("return False", module)
         self.assertIn("MAX_SQL_BOOKMARKS = 25", module)
         self.assertIn("def sanitize_sql_bookmarks(value):", module)
         self.assertIn('"sql_workspace"', metadata)
