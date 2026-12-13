@@ -103,6 +103,32 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
         self.assertTrue(root.lifted)
         self.assertFalse(app.closed)
 
+    def test_fatal_startup_error_uses_existing_root(self):
+        root = _FakeRoot()
+
+        with (
+            patch.object(mysql_idle.tk, "Tk", side_effect=AssertionError("second Tk root")),
+            patch.object(mysql_idle.messagebox, "showerror") as prompt,
+        ):
+            mysql_idle._show_startup_error("Startup failure", "Constructor failed", parent=root)
+
+        prompt.assert_called_once_with("Startup failure", "Constructor failed", parent=root)
+        self.assertFalse(root.destroyed)
+
+    def test_temporary_error_root_is_destroyed_when_dialog_fails(self):
+        temp_root = _FakeRoot()
+
+        with (
+            patch.object(mysql_idle.tk, "Tk", return_value=temp_root),
+            patch.object(
+                mysql_idle.messagebox, "showerror",
+                side_effect=RuntimeError("dialog backend failed"),
+            ),
+        ):
+            mysql_idle._show_startup_error("Startup failure", "Cannot show window")
+
+        self.assertTrue(temp_root.destroyed)
+
     def test_unverified_startup_error_exits_cleanly_when_retry_is_declined(self):
         root = _FakeRoot()
         app = _FakeApp([RuntimeError("unlock window failed")])
