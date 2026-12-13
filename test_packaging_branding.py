@@ -7,25 +7,26 @@ ROOT = Path(__file__).resolve().parent
 
 
 class PackagingBrandingTests(unittest.TestCase):
-    def test_beginner_and_developer_experience_modes_keep_advanced_features_available(self):
+    def test_beginner_only_experience_keeps_advanced_features_available(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
         workspace = (ROOT / "sql_workspace.py").read_text(encoding="utf-8")
 
-        self.assertIn('label="Beginner experience"', desktop)
-        self.assertIn('label="Developer experience"', desktop)
-        self.assertIn('beginner_panel.pack(side=tk.TOP, fill=tk.X)', desktop)
-        self.assertIn('developer_toolbar.pack(side=tk.TOP, fill=tk.X)', desktop)
+        self.assertIn('text="BEGINNER WORKSPACE"', desktop)
+        self.assertIn('self.beginner_guide_frame.pack(side=tk.TOP, fill=tk.X)', desktop)
         self.assertIn('"1  Connect to MySQL"', desktop)
         self.assertIn('"2  Choose database"', desktop)
         self.assertIn('"3  Explore tables"', desktop)
-        self.assertIn('"3  Try a safe query"', desktop)
+        self.assertIn('"4  Try a safe query"', desktop)
         self.assertIn("def show_beginner_guide(self):", desktop)
         self.assertIn("def insert_beginner_query(self):", desktop)
-        self.assertIn("Advanced tools remain available from the menus.", desktop)
-        self.assertIn("experience_mode=self.experience_mode", desktop)
-        self.assertIn('experience_mode="developer"', workspace)
-        self.assertIn('if self.experience_mode == "beginner":', workspace)
+        self.assertIn("Advanced tools and security controls remain available from the menus.", desktop)
+        self.assertNotIn("experience_m", desktop)
+        self.assertNotIn("developer_toolbar", desktop)
+        self.assertNotIn("Developer experience", desktop)
+        self.assertNotIn("experience_mode", desktop)
+        self.assertNotIn("experience_mode", workspace)
         self.assertIn("Beginner tip: start with SELECT to read data.", workspace)
+        self.assertIn("beginner_tip.pack(fill=tk.X, pady=(0, 8))", workspace)
 
     def test_both_windows_executables_embed_the_generated_product_icon(self):
         for filename in ("mysql_idle.spec", "mysql_idle_portable.spec"):
@@ -144,10 +145,13 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn('self.connection_state_var = tk.StringVar(value="OFFLINE")', desktop)
         self.assertIn('text="SQL CONSOLE"', desktop)
         self.assertIn('tk.Frame(self.root, bg=colors["border"], height=1', desktop)
-        self.assertIn('action_group(first_row, "SESSION"', desktop)
-        self.assertIn('action_group(first_row, "QUERY TOOLS"', desktop)
-        self.assertIn('action_group(second_row, "DATABASE"', desktop)
-        self.assertIn('action_group(second_row, "OPERATIONS"', desktop)
+        self.assertIn('text="START HERE"', desktop)
+        self.assertIn('text="A guided workspace for learning SQL"', desktop)
+        self.assertIn('"1  Connect to MySQL"', desktop)
+        self.assertIn('"2  Choose database"', desktop)
+        self.assertIn('"3  Explore tables"', desktop)
+        self.assertIn('"4  Try a safe query"', desktop)
+        self.assertNotIn("developer_toolbar", desktop)
         self.assertIn('_toolbar_button_colors(primary=primary, hovered=False)', desktop)
         self.assertIn('self.brand_logo_source = tk.PhotoImage(file=str(logo_path))', desktop)
         self.assertIn("self.brand_logo_image = self.brand_logo_source", desktop)
@@ -193,7 +197,7 @@ class PackagingBrandingTests(unittest.TestCase):
         flow_end = desktop.index("    def startup_authenticate(self):", flow_start)
         failure_flow = desktop[flow_start:flow_end]
         connect_start = desktop.index("    def connect_dialog(", flow_end)
-        connect_end = desktop.index("    def connect(self,", connect_start)
+        connect_end = desktop.index("    def disconnect(self):", connect_start)
         connect_flow = desktop[connect_start:connect_end]
         poll_start = desktop.index("    def _poll_worker_events(self):")
         connect_state = desktop.index('                elif kind == "connection_state":', poll_start)
