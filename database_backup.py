@@ -104,8 +104,8 @@ def write_database_backup(connection, database: str, destination, *,
             write("SET @MYSQL_IDLE_OLD_SQL_MODE=@@SESSION.SQL_MODE;\n")
             write(
                 "SET SESSION SQL_MODE=TRIM(BOTH ',' FROM "
-                "REPLACE(CONCAT(',', @@SESSION.SQL_MODE, ','), "
-                "',NO_BACKSLASH_ESCAPES,', ','));\n"
+                "REPLACE(REPLACE(CONCAT(',', @@SESSION.SQL_MODE, ','), "
+                "',NO_BACKSLASH_ESCAPES,', ','), ',,', ','));\n"
             )
             write("SET NAMES utf8mb4;\n")
             write("SET FOREIGN_KEY_CHECKS=0;\n")
