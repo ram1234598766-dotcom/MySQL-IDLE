@@ -3818,6 +3818,26 @@ class MySQLIDLE:
         except Exception:
             logging.exception("Could not refresh status in startup connection recovery mode")
 
+    def _open_startup_retry_connection_dialog(self, defaults):
+        """Guard the deferred connection dialog, which runs outside main startup handling."""
+        if self._closing:
+            return
+        try:
+            self.connect_dialog(defaults_override=defaults)
+        except Exception as exc:
+            logging.exception("Could not open the startup MySQL connection retry dialog")
+            self._reveal_startup_connection_recovery()
+            try:
+                messagebox.showerror(
+                    "Could not reopen MySQL connection",
+                    "Your master password is still verified and the workspace is available. "
+                    "Open File → Connect to retry the MySQL connection.\n\n"
+                    f"{type(exc).__name__}: {exc}",
+                    parent=self.root,
+                )
+            except Exception:
+                logging.exception("Could not display the MySQL connection retry recovery message")
+
     def _handle_startup_connection_failure(self):
         """Keep startup recoverable if the MySQL error dialog or retry scheduling fails."""
         if (
@@ -3848,7 +3868,7 @@ class MySQLIDLE:
         if not self._closing:
             try:
                 self.root.after_idle(
-                    lambda defaults=retry_defaults: self.connect_dialog(defaults_override=defaults)
+                    lambda defaults=retry_defaults: self._open_startup_retry_connection_dialog(defaults)
                 )
             except Exception:
                 logging.exception("Could not schedule the startup MySQL connection retry dialog")

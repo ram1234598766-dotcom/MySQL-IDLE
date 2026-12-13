@@ -198,5 +198,33 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
         self.assertIn("File → Connect", app.hint_var.value)
         self.assertTrue(app.status_refreshed)
 
+
+    def test_startup_retry_dialog_construction_failure_reveals_workspace(self):
+        root = _FakeRoot()
+        app = type("StartupApp", (), {})()
+        app._closing = False
+        app._startup_reveal_pending = True
+        app.connected = False
+        app._pending_startup_connect_error = "MySQL server is unavailable"
+        app._startup_retry_defaults = {"host": "localhost"}
+        app.root = root
+        app.hint_var = _FakeValue()
+        app.update_status = lambda: setattr(app, "status_refreshed", True)
+        app.connect_dialog = lambda **kwargs: (_ for _ in ()).throw(RuntimeError("dialog construction failed"))
+
+        with (
+            patch.object(mysql_idle.messagebox, "showerror") as prompt,
+            patch.object(mysql_idle.logging, "exception"),
+        ):
+            mysql_idle.MySQLIDLE._handle_startup_connection_failure(app)
+            self.assertEqual(len(root.callbacks), 1)
+            root.callbacks.pop(0)()
+
+        self.assertTrue(root.visible)
+        self.assertTrue(root.lifted)
+        self.assertIn("File → Connect", app.hint_var.value)
+        self.assertTrue(app.status_refreshed)
+        self.assertEqual(prompt.call_count, 2)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
