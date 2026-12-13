@@ -16,6 +16,7 @@ from sql_workspace import (
     sql_indent_for_newline,
     find_matching_delimiter,
     analyze_sql_diagnostics,
+    build_sql_completion_candidates,
 )
 
 
@@ -350,6 +351,66 @@ class SQLDiagnosticsTests(unittest.TestCase):
         self.assertEqual(analyze_sql_diagnostics("SELECT 1"), [])
         with self.assertRaises(TypeError):
             analyze_sql_diagnostics(None)
+
+
+
+class SQLCompletionTests(unittest.TestCase):
+    def setUp(self):
+        self.schema = {
+            "database": "app",
+            "tables": ["customers", "orders", "order_items"],
+            "columns_by_table": {
+                "customers": ["customer_id", "customer_name", "email"],
+                "orders": ["order_id", "customer_id", "created_at"],
+                "order_items": ["order_item_id", "order_id", "sku"],
+            },
+        }
+
+    def test_table_context_only_suggests_tables(self):
+        source = "SELECT * FROM cus"
+        candidates = build_sql_completion_candidates(source, len(source), self.schema)
+        self.assertEqual([item["name"] for item in candidates], ["customers"])
+        self.assertEqual(candidates[0]["kind"], "Table")
+
+    def test_qualified_table_and_alias_context_suggests_its_columns(self):
+        source = "SELECT c.cus FROM customers AS c"
+        cursor = source.index(" FROM")
+        candidates = build_sql_completion_candidates(source, cursor, self.schema)
+        self.assertEqual([item["name"] for item in candidates], ["customer_id", "customer_name"])
+        self.assertTrue(all(item["kind"] == "Column" for item in candidates))
+
+    def test_qualified_table_name_suggests_columns(self):
+        source = "SELECT customers.em FROM customers"
+        cursor = source.index(" FROM")
+        candidates = build_sql_completion_candidates(source, cursor, self.schema)
+        self.assertEqual([item["name"] for item in candidates], ["email"])
+
+    def test_unqualified_context_includes_keywords_tables_and_columns(self):
+        source = "SEL"
+        candidates = build_sql_completion_candidates(source, len(source), self.schema)
+        self.assertTrue(any(item["name"] == "SELECT" and item["kind"] == "Keyword" for item in candidates))
+        source = "cust"
+        candidates = build_sql_completion_candidates(source, len(source), self.schema)
+        self.assertTrue(any(item["name"] == "customers" and item["kind"] == "Table" for item in candidates))
+        self.assertTrue(any(item["name"] == "customer_id" and item["kind"] == "Column" for item in candidates))
+
+    def test_completion_quotes_non_bare_identifiers_and_preserves_prefix_style(self):
+        schema = {"tables": ["order details", "orders"], "columns_by_table": {}}
+        source = "SELECT ord"
+        candidates = build_sql_completion_candidates(source, len(source), schema)
+        table = next(item for item in candidates if item["name"] == "order details")
+        self.assertEqual(table["insert"], chr(96) + "order details" + chr(96))
+        lower = build_sql_completion_candidates("sel", 3, schema)
+        self.assertEqual(next(item for item in lower if item["name"] == "SELECT")["insert"], "select")
+
+    def test_completion_caps_results_and_validates_offsets(self):
+        many = {"tables": [f"table_{n}" for n in range(200)], "columns_by_table": {}}
+        candidates = build_sql_completion_candidates("", 0, many)
+        self.assertLessEqual(len(candidates), 80)
+        with self.assertRaises(ValueError):
+            build_sql_completion_candidates("SELECT", 99, self.schema)
+        with self.assertRaises(TypeError):
+            build_sql_completion_candidates(None, 0, self.schema)
 
 
 

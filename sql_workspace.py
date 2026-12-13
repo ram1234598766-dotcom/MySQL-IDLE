@@ -291,6 +291,142 @@ def analyze_sql_diagnostics(source):
     ]
 
 
+MAX_SQL_COMPLETION_CANDIDATES = 80
+
+
+def _quote_completion_identifier(value):
+    """Quote a schema identifier only when it cannot be inserted as a bare name."""
+    value = str(value)
+    if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", value):
+        return value
+    tick = chr(96)
+    return tick + value.replace(tick, tick + tick) + tick
+
+
+def build_sql_completion_candidates(
+    source, cursor_offset, schema, keywords=SQL_KEYWORDS,
+    functions=SQL_FUNCTIONS, types=SQL_TYPES,
+):
+    """Build bounded context-aware MySQL completions from a cached schema snapshot."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    if type(cursor_offset) is not int:
+        raise TypeError("Cursor offset must be an integer.")
+    if cursor_offset < 0 or cursor_offset > len(source):
+        raise ValueError("Cursor offset is outside the SQL source.")
+    if not isinstance(schema, dict):
+        schema = {}
+
+    before = source[:cursor_offset]
+    token_match = re.search(r"[A-Za-z0-9_$]*$", before)
+    prefix = token_match.group(0) if token_match else ""
+    token_start = cursor_offset - len(prefix)
+    quoted_prefix = token_start > 0 and before[token_start - 1] == chr(96)
+    if quoted_prefix:
+        token_start -= 1
+
+    context = before[:cursor_offset - len(prefix)]
+    if quoted_prefix:
+        context = context[:-1]
+    context = context.rstrip()
+
+    tables = [
+        str(item) for item in schema.get("tables", [])
+        if isinstance(item, str) and item
+    ]
+    raw_columns = schema.get("columns_by_table", {})
+    columns_by_table = {}
+    if isinstance(raw_columns, dict):
+        for table, columns in raw_columns.items():
+            if isinstance(table, str) and isinstance(columns, (list, tuple)):
+                columns_by_table[table] = [
+                    str(column) for column in columns
+                    if isinstance(column, str) and column
+                ]
+
+    table_aliases = {}
+    table_reference = re.compile(
+        r"(?i)\b(?:FROM|JOIN)\s+(?:\x60([^\x60]+)\x60|([A-Za-z_$][A-Za-z0-9_$]*))"
+        r"(?:\s+(?:AS\s+)?(?:\x60([^\x60]+)\x60|([A-Za-z_$][A-Za-z0-9_$]*)))?"
+    )
+    reserved_aliases = {
+        "WHERE", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "CROSS",
+        "ON", "USING", "GROUP", "ORDER", "LIMIT", "HAVING", "UNION",
+        "SET", "VALUES", "FOR", "LOCK", "OFFSET",
+    }
+    for match in table_reference.finditer(source):
+        table_name = match.group(1) or match.group(2)
+        alias = match.group(3) or match.group(4)
+        if table_name:
+            table_aliases[table_name.casefold()] = table_name
+            if alias and alias.upper() not in reserved_aliases:
+                table_aliases[alias.casefold()] = table_name
+
+    qualifier_match = re.search(
+        r"(?:\x60([^\x60]+)\x60|([A-Za-z_$][A-Za-z0-9_$]*))\s*\.\s*$",
+        context,
+    )
+    table_context = re.search(
+        r"(?i)\b(?:FROM|JOIN|UPDATE|INTO|TABLE|DESCRIBE|DESC)\s*$",
+        context,
+    )
+
+    if table_context:
+        sources = [(name, "Table") for name in tables]
+    elif qualifier_match:
+        qualifier = qualifier_match.group(1) or qualifier_match.group(2)
+        table_name = table_aliases.get(qualifier.casefold(), qualifier)
+        matched_table = next(
+            (name for name in columns_by_table if name.casefold() == table_name.casefold()),
+            table_name,
+        )
+        sources = [(name, "Column") for name in columns_by_table.get(matched_table, [])]
+    else:
+        sources = []
+        sources.extend((str(item), "Keyword") for item in keywords)
+        sources.extend((str(item), "Function") for item in functions)
+        sources.extend((str(item), "Type") for item in types)
+        sources.extend((name, "Table") for name in tables)
+        seen_columns = set()
+        for column_list in columns_by_table.values():
+            for name in column_list:
+                if name.casefold() not in seen_columns:
+                    seen_columns.add(name.casefold())
+                    sources.append((name, "Column"))
+
+    candidates = []
+    seen = set()
+    lower_style = bool(prefix) and prefix.islower()
+    for name, kind in sources:
+        if not name or not name.casefold().startswith(prefix.casefold()):
+            continue
+        key = (name.casefold(), kind)
+        if key in seen:
+            continue
+        seen.add(key)
+        if kind in {"Keyword", "Function", "Type"}:
+            insertion = name.lower() if lower_style else name.upper()
+        else:
+            insertion = _quote_completion_identifier(name)
+        candidates.append({
+            "label": f"{kind.lower():8} {name}",
+            "name": name,
+            "kind": kind,
+            "insert": insertion,
+            "start": token_start,
+            "end": cursor_offset,
+        })
+        if len(candidates) >= MAX_SQL_COMPLETION_CANDIDATES:
+            break
+
+    candidates.sort(key=lambda item: (
+        {"Table": 0, "Column": 1, "Keyword": 2, "Function": 3, "Type": 4}.get(item["kind"], 9),
+        item["name"].casefold(),
+        item["name"],
+    ))
+    return candidates[:MAX_SQL_COMPLETION_CANDIDATES]
+
+
 
 MAX_SQL_BOOKMARKS = 25
 MAX_SQL_BOOKMARK_NAME = 48
@@ -654,11 +790,16 @@ def delete_sql_bookmark(bookmarks, name):
 class SQLWorkspaceWindow:
     """A separate tabbed SQL editor that submits through the app's guarded DB worker."""
 
-    def __init__(self, parent, config, save_config, run_sql):
+    def __init__(self, parent, config, save_config, run_sql, completion_provider=None):
         self.parent = parent
         self.config = config
         self.save_config = save_config
         self.run_sql = run_sql
+        self.completion_provider = completion_provider or (lambda: {})
+        self._completion_popup = None
+        self._completion_listbox = None
+        self._completion_tab = None
+        self._completion_candidates = []
         self.tabs = []
         self._tab_sequence = 0
         self.bookmarks = sanitize_sql_bookmarks(config.get("sql_bookmarks", []))
@@ -688,6 +829,7 @@ class SQLWorkspaceWindow:
             ("Run Statement  (Alt+Enter)", self.run_statement_at_cursor, "run_statement_button"),
             ("Run Selection", self.run_selection, "run_selection_button"),
             ("Validate SQL", self.validate_current, "validate_button"),
+            ("Complete  (Ctrl+Space)", self.show_completions, "completion_button"),
             ("Format", self.format_current, "format_button"),
             ("Comment  (Ctrl+/)", self.toggle_comment, "comment_button"),
             ("Find / Replace  (Ctrl+F)", self.toggle_find, "find_button"),
@@ -760,6 +902,7 @@ class SQLWorkspaceWindow:
         self.window.bind("<Control-Shift-KP_Enter>", lambda _event: (self.run_selection(), "break")[1])
         self.window.bind("<Control-Shift-f>", lambda _event: (self.format_current(), "break")[1])
         self.window.bind("<Control-Shift-v>", lambda _event: (self.validate_current(), "break")[1])
+        self.window.bind("<Control-space>", lambda _event: (self.show_completions(), "break")[1])
         self.window.bind("<Control-n>", lambda _event: (self.new_tab(), "break")[1])
         self.window.bind("<Control-o>", lambda _event: (self.open_file(), "break")[1])
         self.window.bind("<Control-s>", lambda _event: (self.save_current(), "break")[1])
@@ -1050,6 +1193,9 @@ class SQLWorkspaceWindow:
         )
 
     def _indent_from_key(self, _tab):
+        if self._completion_listbox is not None:
+            self.accept_completion()
+            return "break"
         self.indent_selection()
         return "break"
 
@@ -1229,6 +1375,7 @@ class SQLWorkspaceWindow:
         gutter.bind("<Button-1>", lambda event, widget=editor: (widget.mark_set("insert", widget.index(f"@0,{event.y}")), widget.focus_set()))
         editor.bind("<KeyRelease>", lambda _event, item=tab: self._update_editor_stats(item), add="+")
         editor.bind("<Return>", lambda _event, item=tab: self._smart_newline(item))
+        editor.bind("<Control-space>", lambda _event: (self.show_completions(), "break")[1])
         editor.bind("<Tab>", lambda _event, item=tab: self._indent_from_key(item))
         editor.bind("<Shift-Tab>", lambda _event, item=tab: self._unindent_from_key(item))
         editor.bind("<Control-slash>", lambda _event: (self.toggle_comment(), "break")[1])
@@ -1259,7 +1406,7 @@ class SQLWorkspaceWindow:
         tab = self._current_tab()
         enabled = tab is not None
         for widget_name in (
-            "save", "save_as", "run", "run_statement", "run_selection", "validate", "format", "find", "close", "duplicate"
+            "save", "save_as", "run", "run_statement", "run_selection", "validate", "completion", "format", "find", "close", "duplicate
         ):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
@@ -1511,6 +1658,127 @@ class SQLWorkspaceWindow:
         tree.selection_set("0")
         tree.focus("0")
         return diagnostics
+
+    def _close_completion_popup(self, restore_focus=False):
+        popup = self._completion_popup
+        self._completion_popup = None
+        self._completion_listbox = None
+        self._completion_tab = None
+        self._completion_candidates = []
+        if popup is not None:
+            try:
+                if popup.winfo_exists():
+                    popup.destroy()
+            except tk.TclError:
+                pass
+        if restore_focus:
+            tab = self._current_tab()
+            if tab is not None:
+                try:
+                    tab["editor"].focus_set()
+                except tk.TclError:
+                    pass
+
+    def show_completions(self):
+        """Show database-aware SQL suggestions at the active editor caret."""
+        tab = self._current_tab()
+        if tab is None:
+            return []
+        self._close_completion_popup()
+        editor = tab["editor"]
+        source = editor.get("1.0", "end-1c")
+        try:
+            cursor = editor.count("1.0", "insert", "chars")
+            if not cursor:
+                raise tk.TclError("Cannot determine caret position.")
+            schema = self.completion_provider() or {}
+            candidates = build_sql_completion_candidates(source, int(cursor[0]), schema)
+            bbox = editor.bbox("insert")
+            if not candidates:
+                self.status.set("No SQL completions match the current context.")
+                return []
+            if not bbox:
+                editor.see("insert")
+                bbox = editor.bbox("insert")
+            if not bbox:
+                self.status.set("Move the caret into the visible editor area to show completions.")
+                return candidates
+
+            popup = tk.Toplevel(self.window)
+            popup.wm_overrideredirect(True)
+            popup.configure(background="#CBD5E1")
+            listbox = tk.Listbox(
+                popup, height=min(10, len(candidates)), width=48,
+                background="#FFFFFF", foreground="#172033",
+                selectbackground="#DCEBFF", selectforeground="#1D4ED8",
+                activestyle="none", relief=tk.FLAT, borderwidth=0,
+                highlightthickness=1, highlightbackground="#CBD5E1",
+                font=("Consolas", 10),
+            )
+            listbox.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+            for candidate in candidates:
+                listbox.insert(tk.END, candidate["label"])
+            listbox.selection_set(0)
+            listbox.activate(0)
+
+            popup.update_idletasks()
+            x = editor.winfo_rootx() + bbox[0]
+            y = editor.winfo_rooty() + bbox[1] + bbox[3] + 2
+            height = popup.winfo_reqheight()
+            width = popup.winfo_reqwidth()
+            if y + height > popup.winfo_screenheight():
+                y = max(0, editor.winfo_rooty() + bbox[1] - height - 2)
+            x = min(max(0, x), max(0, popup.winfo_screenwidth() - width))
+            popup.geometry(f"+{x}+{y}")
+
+            self._completion_popup = popup
+            self._completion_listbox = listbox
+            self._completion_tab = tab
+            self._completion_candidates = candidates
+            listbox.bind("<Return>", lambda _event: (self.accept_completion(), "break")[1])
+            listbox.bind("<Tab>", lambda _event: (self.accept_completion(), "break")[1])
+            listbox.bind("<Double-Button-1>", lambda _event: (self.accept_completion(), "break")[1])
+            listbox.bind("<Escape>", lambda _event: (self._close_completion_popup(True), "break")[1])
+            listbox.focus_set()
+            self.status.set(
+                f"{len(candidates)} completion(s) · Enter or Tab to insert · Esc to dismiss."
+            )
+            return candidates
+        except (tk.TclError, TypeError, ValueError, KeyError) as exc:
+            self.status.set(f"SQL completion unavailable: {exc}")
+            self._close_completion_popup(True)
+            return []
+
+    def accept_completion(self):
+        listbox = self._completion_listbox
+        tab = self._completion_tab
+        if listbox is None or tab is None or tab not in self.tabs:
+            self._close_completion_popup(True)
+            return False
+        selection = listbox.curselection()
+        if not selection:
+            self._close_completion_popup(True)
+            return False
+        try:
+            candidate = self._completion_candidates[int(selection[0])]
+            editor = tab["editor"]
+            start = candidate["start"]
+            end = candidate["end"]
+            editor.delete(f"1.0 + {start} chars", f"1.0 + {end} chars")
+            editor.insert(f"1.0 + {start} chars", candidate["insert"])
+            self._close_completion_popup()
+            editor.focus_set()
+            editor.mark_set("insert", f"1.0 + {start + len(candidate['insert'])} chars")
+            self._schedule_highlight(tab)
+            self._update_current_line(tab)
+            self._update_delimiter_match(tab)
+            self._update_editor_stats(tab)
+            self.status.set(f"Inserted {candidate['kind'].lower()} {candidate['name']}.")
+            return True
+        except (tk.TclError, IndexError, KeyError, TypeError, ValueError):
+            self._close_completion_popup(True)
+            self.status.set("The selected SQL completion could not be inserted.")
+            return False
 
     def run_current(self):
         tab = self._current_tab()
