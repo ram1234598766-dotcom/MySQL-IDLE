@@ -1180,6 +1180,8 @@ class DatabaseWorker(threading.Thread):
                     self._explain_query(payload)
                 elif kind == "schema":
                     self._load_schema_snapshot()
+                elif kind == "schema_diagram":
+                    self._load_schema_snapshot(diagram=True)
                 elif kind == "backup":
                     self._backup_database(payload)
                 elif kind == "schema_compare":
@@ -1364,7 +1366,7 @@ class DatabaseWorker(threading.Thread):
         analysis = summarize_explain_json(row[0])
         self.emit("explain_result", analysis, time.perf_counter() - started, sql)
 
-    def _load_schema_snapshot(self):
+    def _load_schema_snapshot(self, diagram=False):
         """Read a bounded metadata snapshot from information_schema."""
         if self.conn is None:
             self.output("Not connected. Use File > Connect... (Ctrl+N).\n", "error")
@@ -1405,7 +1407,7 @@ class DatabaseWorker(threading.Thread):
             )
             foreign_keys = cur.fetchall()
         snapshot = build_schema_snapshot(database, tables, columns, indexes, foreign_keys)
-        self.emit("schema_result", snapshot)
+        self.emit("schema_diagram_result" if diagram else "schema_result", snapshot)
 
     def _backup_database(self, payload):
         """Export a logical backup on the serialized database worker thread."""
@@ -2480,11 +2482,9 @@ class MySQLIDLE:
                     analysis, elapsed, sql = event[1:]
                     self.show_explain_report(analysis, elapsed, sql)
                 elif kind == "schema_result":
-                    if getattr(self, "_schema_diagram_requested", False):
-                        self._schema_diagram_requested = False
-                        self.show_schema_diagram_window(event[1])
-                    else:
-                        self.show_schema_window(event[1])
+                    self.show_schema_window(event[1])
+                elif kind == "schema_diagram_result":
+                    self.show_schema_diagram_window(event[1])
                 elif kind == "backup_progress":
                     progress = event[1]
                     phase = progress.get("phase", "backup")
@@ -3023,8 +3023,7 @@ class MySQLIDLE:
         if not self.current_db:
             messagebox.showinfo("ER Diagram", "Select a database first, then open Visual ER Diagram.", parent=self.root)
             return
-        self._schema_diagram_requested = True
-        self._queue_job("schema")
+        self._queue_job("schema_diagram")
 
     def show_schema_diagram_window(self, snapshot):
         """Render a read-only, exportable entity-relationship diagram."""
