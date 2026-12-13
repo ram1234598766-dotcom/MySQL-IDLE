@@ -7,6 +7,7 @@ from sql_workspace import (
     delete_sql_bookmark,
     extract_sql_selection,
     unique_sql_tab_title,
+    sql_statement_span_at_offset,
     sanitize_sql_bookmarks,
     sql_highlight_spans,
     upsert_sql_bookmark,
@@ -15,6 +16,67 @@ from sql_workspace import (
     sql_indent_for_newline,
     find_matching_delimiter,
 )
+
+
+class SQLStatementLocatorTests(unittest.TestCase):
+    def test_locates_statement_at_cursor_between_multiple_statements(self):
+        source = "SELECT 1;\n\nUPDATE accounts SET active = 1;\nSELECT 3"
+        start = source.index("UPDATE")
+        span = sql_statement_span_at_offset(source, start + 8)
+        self.assertEqual(source[span[0]:span[1]], "UPDATE accounts SET active = 1;")
+        final_start = source.index("SELECT 3")
+        final_span = sql_statement_span_at_offset(source, final_start + 2)
+        self.assertEqual(source[final_span[0]:final_span[1]], "SELECT 3")
+
+    def test_ignores_semicolons_inside_strings_and_backtick_identifiers(self):
+        tick = chr(96)
+        source = (
+            "SELECT 'a;b', \"c;d\", 'it''s; fine', 'escaped\\';still'; "
+            + "SELECT " + tick + "semi;colon" + tick + " FROM t;"
+        )
+        second = source.index("SELECT", source.index(";") + 1)
+        span = sql_statement_span_at_offset(source, second + 2)
+        self.assertEqual(source[span[0]:span[1]], source[second - 1:])
+
+    def test_ignores_semicolons_inside_line_and_block_comments(self):
+        source = (
+            "SELECT 1 /* ; ignored */;\n"
+            "-- comment ; ignored\n"
+            "SELECT 2 # ; ignored\n"
+            ";\nSELECT 3;"
+        )
+        second = source.index("SELECT 2")
+        span = sql_statement_span_at_offset(source, second + 2)
+        self.assertEqual(
+            source[span[0]:span[1]],
+            "-- comment ; ignored\nSELECT 2 # ; ignored\n;",
+        )
+
+    def test_cursor_on_trailing_comment_uses_nearest_real_statement(self):
+        source = "SELECT 1; -- trailing ; comment"
+        span = sql_statement_span_at_offset(source, len(source) - 1)
+        self.assertEqual(source[span[0]:span[1]], "SELECT 1;")
+
+    def test_cursor_at_boundary_selects_following_statement(self):
+        source = "SELECT 1; SELECT 2;"
+        boundary = source.index(";") + 1
+        span = sql_statement_span_at_offset(source, boundary)
+        self.assertEqual(source[span[0]:span[1]], " SELECT 2;")
+
+    def test_empty_or_comment_only_sql_has_no_statement(self):
+        self.assertIsNone(sql_statement_span_at_offset("", 0))
+        self.assertIsNone(sql_statement_span_at_offset("-- just a note", 4))
+        self.assertIsNone(sql_statement_span_at_offset("/* note */ ;", 2))
+
+    def test_locator_validates_source_and_cursor_offsets(self):
+        with self.assertRaises(TypeError):
+            sql_statement_span_at_offset(None, 0)
+        with self.assertRaises(TypeError):
+            sql_statement_span_at_offset("SELECT 1", True)
+        with self.assertRaises(ValueError):
+            sql_statement_span_at_offset("SELECT 1", -1)
+        with self.assertRaises(ValueError):
+            sql_statement_span_at_offset("SELECT 1", 9)
 
 
 class SQLTabTitleTests(unittest.TestCase):

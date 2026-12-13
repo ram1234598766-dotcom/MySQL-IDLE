@@ -328,6 +328,103 @@ def extract_sql_selection(source, start_offset, end_offset):
     return source[start_offset:end_offset]
 
 
+def _sql_segment_has_code(segment):
+    """Return whether a SQL segment contains anything beyond whitespace/comments."""
+    index = 0
+    length = len(segment)
+    while index < length:
+        char = segment[index]
+        if char.isspace() or char == ";":
+            index += 1
+            continue
+        if char == "#" or (
+            segment.startswith("--", index)
+            and (index + 2 >= length or segment[index + 2].isspace())
+        ):
+            newline = segment.find("\n", index)
+            index = length if newline < 0 else newline + 1
+            continue
+        if segment.startswith("/*", index):
+            close = segment.find("*/", index + 2)
+            index = length if close < 0 else close + 2
+            continue
+        return True
+    return False
+
+
+def sql_statement_span_at_offset(source, cursor_offset):
+    """Return the offsets of the SQL statement containing the caret."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    if type(cursor_offset) is not int:
+        raise TypeError("Cursor offset must be an integer.")
+    length = len(source)
+    if cursor_offset < 0 or cursor_offset > length:
+        raise ValueError("Cursor offset is outside the SQL source.")
+
+    spans = []
+    segment_start = 0
+    index = 0
+    quote = None
+    while index < length:
+        char = source[index]
+        if quote:
+            if char == "\\" and quote != chr(96) and index + 1 < length:
+                index += 2
+                continue
+            if char == quote:
+                if index + 1 < length and source[index + 1] == quote:
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+
+        if char in ("'", '"', chr(96)):
+            quote = char
+            index += 1
+            continue
+        if source.startswith("/*", index):
+            close = source.find("*/", index + 2)
+            index = length if close < 0 else close + 2
+            continue
+        if char == "#" or (
+            source.startswith("--", index)
+            and (index + 2 >= length or source[index + 2].isspace())
+        ):
+            newline = source.find("\n", index)
+            index = length if newline < 0 else newline + 1
+            continue
+        if char == ";":
+            spans.append((segment_start, index + 1))
+            segment_start = index + 1
+        index += 1
+
+    if segment_start < length:
+        spans.append((segment_start, length))
+    if not spans:
+        return None
+
+    containing_index = None
+    for span_index, (start, end) in enumerate(spans):
+        if start <= cursor_offset < end or cursor_offset == end == length:
+            containing_index = span_index
+            break
+    if containing_index is None:
+        return None
+
+    candidate = spans[containing_index]
+    if _sql_segment_has_code(source[candidate[0]:candidate[1]]):
+        return candidate
+    for span in spans[containing_index + 1:]:
+        if _sql_segment_has_code(source[span[0]:span[1]]):
+            return span
+    for span in reversed(spans[:containing_index]):
+        if _sql_segment_has_code(source[span[0]:span[1]]):
+            return span
+    return None
+
+
 def unique_sql_tab_title(title, existing_titles):
     """Return a readable copy title that is unique without changing source tabs."""
     base = str(title or "Query").strip() or "Query"
@@ -435,6 +532,7 @@ class SQLWorkspaceWindow:
             ("Save As…", self.save_current_as, "save_as_button"),
             ("Duplicate", self.duplicate_current_tab, "duplicate_button"),
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
+            ("Run Statement  (Alt+Enter)", self.run_statement_at_cursor, "run_statement_button"),
             ("Run Selection", self.run_selection, "run_selection_button"),
             ("Format", self.format_current, "format_button"),
             ("Comment  (Ctrl+/)", self.toggle_comment, "comment_button"),
@@ -502,6 +600,8 @@ class SQLWorkspaceWindow:
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
         self.window.bind("<Control-Return>", lambda _event: (self.run_current(), "break")[1])
         self.window.bind("<Control-KP_Enter>", lambda _event: (self.run_current(), "break")[1])
+        self.window.bind("<Alt-Return>", lambda _event: (self.run_statement_at_cursor(), "break")[1])
+        self.window.bind("<Alt-KP_Enter>", lambda _event: (self.run_statement_at_cursor(), "break")[1])
         self.window.bind("<Control-Shift-Return>", lambda _event: (self.run_selection(), "break")[1])
         self.window.bind("<Control-Shift-KP_Enter>", lambda _event: (self.run_selection(), "break")[1])
         self.window.bind("<Control-Shift-f>", lambda _event: (self.format_current(), "break")[1])
@@ -986,6 +1086,8 @@ class SQLWorkspaceWindow:
         editor.bind("<<Modified>>", lambda _event, item=tab: self._on_editor_modified(item))
         editor.bind("<Control-Return>", lambda _event: (self.run_current(), "break")[1])
         editor.bind("<Control-KP_Enter>", lambda _event: (self.run_current(), "break")[1])
+        editor.bind("<Alt-Return>", lambda _event: (self.run_statement_at_cursor(), "break")[1])
+        editor.bind("<Alt-KP_Enter>", lambda _event: (self.run_statement_at_cursor(), "break")[1])
         editor.bind("<Control-Shift-Return>", lambda _event: (self.run_selection(), "break")[1])
         editor.bind("<Control-Shift-KP_Enter>", lambda _event: (self.run_selection(), "break")[1])
         if content:
@@ -1002,7 +1104,7 @@ class SQLWorkspaceWindow:
         tab = self._current_tab()
         enabled = tab is not None
         for widget_name in (
-            "save", "save_as", "run", "run_selection", "format", "find", "close", "duplicate"
+            "save", "save_as", "run", "run_statement", "run_selection", "format", "find", "close", "duplicate"
         ):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
@@ -1164,6 +1266,39 @@ class SQLWorkspaceWindow:
             self.status.set(f"Submitted SQL from {tab['title']} to the guarded database worker.")
         else:
             self.status.set("SQL was not submitted. Check the MySQL IDLE shell for the connection or policy message.")
+
+    def run_statement_at_cursor(self):
+        """Submit only the SQL statement containing the editor caret."""
+        tab = self._current_tab()
+        if not tab:
+            return False
+        editor = tab["editor"]
+        source = editor.get("1.0", "end-1c")
+        try:
+            cursor_count = editor.count("1.0", "insert", "chars")
+            if not cursor_count:
+                raise tk.TclError("Cannot determine the caret position.")
+            span = sql_statement_span_at_offset(source, int(cursor_count[0]))
+        except (tk.TclError, TypeError, ValueError, IndexError):
+            span = None
+        if span is None:
+            self.status.set("Place the caret inside a SQL statement. Nothing was submitted.")
+            return False
+
+        statement = extract_sql_selection(source, span[0], span[1])
+        if not statement.strip():
+            self.status.set("No SQL statement found at the caret.")
+            return False
+        submitted = self.run_sql(statement, f"{tab['title']} (statement)")
+        if submitted:
+            self.status.set(
+                f"Submitted the statement at the caret in {tab['title']} to the guarded database worker."
+            )
+        else:
+            self.status.set(
+                "Statement was not submitted. Check the MySQL IDLE shell for the connection or policy message."
+            )
+        return bool(submitted)
 
     def run_selection(self):
         """Submit only the highlighted SQL through the app's guarded execution path."""
