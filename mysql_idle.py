@@ -380,12 +380,12 @@ def export_csv_result_to_json(source_path, destination_path, columns):
         except OverflowError:
             csv.field_size_limit(2**30)
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\\n",
+            mode="w", encoding="utf-8", newline="\n",
             prefix=f".{destination.name}.", suffix=".tmp",
             dir=str(destination.parent), delete=False,
         ) as output:
             temp_path = output.name
-            output.write("[\\n")
+            output.write("[\n")
             with open(source, "r", newline="", encoding="utf-8-sig") as input_file:
                 reader = csv.reader(input_file)
                 next(reader, None)
@@ -395,10 +395,10 @@ def export_csv_result_to_json(source_path, destination_path, columns):
                     if len(values) < len(keys):
                         values.extend([""] * (len(keys) - len(values)))
                     if not first:
-                        output.write(",\\n")
+                        output.write(",\n")
                     json.dump(dict(zip(keys, values)), output, ensure_ascii=False)
                     first = False
-            output.write("\\n]\\n")
+            output.write("\n]\n")
             output.flush()
             os.fsync(output.fileno())
         os.replace(temp_path, destination)
@@ -3700,7 +3700,7 @@ class MySQLIDLE:
     def save_json(self):
         """Export every row in the last result spool as a JSON array of objects."""
         if not self.last_result:
-            self.with_output(lambda: self.write("No result to save yet - run a SELECT first.\\n", "info"))
+            self.with_output(lambda: self.write("No result to save yet - run a SELECT first.\n", "info"))
             return
         result = dict(self.last_result)
         path = filedialog.asksaveasfilename(
@@ -3715,7 +3715,7 @@ class MySQLIDLE:
             messagebox.showerror("Cannot save JSON", str(exc), parent=self.root)
             return
         self.with_output(lambda: self.write(
-            f"Saved {result['row_count']} row(s) to {path} as JSON\\n", "ok"
+            f"Saved {result['row_count']} row(s) to {path} as JSON\n", "ok"
         ))
 
     # ------------------------------------------------------------ grid window --
@@ -3723,7 +3723,7 @@ class MySQLIDLE:
     def show_grid(self):
         """Open a bounded, read-only result preview with client-side filtering and sorting."""
         if not self.last_result:
-            self.with_output(lambda: self.write("No result to show yet - run a SELECT first.\\n", "info"))
+            self.with_output(lambda: self.write("No result to show yet - run a SELECT first.\n", "info"))
             return
         result = dict(self.last_result)
         columns = result["columns"]
