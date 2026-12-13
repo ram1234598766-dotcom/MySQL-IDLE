@@ -57,6 +57,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from sql_formatter import format_sql
+from database_dashboard import DatabaseDashboardWindow, collect_database_dashboard
 from sql_workspace import SQLWorkspaceWindow, sanitize_sql_bookmarks
 from database_backup import write_database_backup
 from result_comparison import compare_result_spools
@@ -1751,6 +1752,8 @@ class DatabaseWorker(threading.Thread):
                     self._refresh_state()
                 elif kind == "explain":
                     self._explain_query(payload)
+                elif kind == "dashboard":
+                    self._load_database_dashboard()
                 elif kind == "schema":
                     self._load_schema_snapshot()
                 elif kind == "schema_diagram":
@@ -1987,6 +1990,15 @@ class DatabaseWorker(threading.Thread):
             raise QueryIntelligenceError("The server returned an empty EXPLAIN plan.")
         analysis = summarize_explain_json(row[0])
         self.emit("explain_result", analysis, time.perf_counter() - started, sql)
+
+    def _load_database_dashboard(self):
+        """Collect a read-only database dashboard snapshot off the UI thread."""
+        try:
+            snapshot = collect_database_dashboard(self.conn, self.current_db)
+        except Exception as exc:
+            self.emit("database_dashboard_error", fmt_error(exc))
+            return
+        self.emit("database_dashboard_result", snapshot)
 
     def _load_schema_snapshot(self, diagram=False):
         """Read a bounded metadata snapshot from information_schema."""
@@ -2540,6 +2552,8 @@ class MySQLIDLE:
         self.identifiers = set()      # database / table / column names for Tab completion
         self.schema_completion = {"database": None, "tables": [], "columns_by_table": {}}
         self._workspace_execution_sequence = 0
+        self._database_dashboard_window = None
+        self._database_dashboard_pending = False
         self.pending = ""             # unfinished multi-line statement
         self.last_result = None       # {columns, row_count, path}; result rows are spooled to disk
         self.comparison_snapshot = None  # session-only copy of one result spool
@@ -2625,6 +2639,7 @@ class MySQLIDLE:
         db_m.add_command(label="Use Database...", command=self.menu_use_database)
         db_m.add_command(label="Show Tables", command=lambda: self.inject("SHOW TABLES;"))
         db_m.add_command(label="Describe Table...", command=self.menu_describe_table)
+        db_m.add_command(label="Database Dashboard...", command=self.show_database_dashboard)
         db_m.add_command(label="Schema Explorer...", command=self.show_schema_explorer)
         db_m.add_command(label="Visual ER Diagram...", command=self.show_schema_diagram)
         db_m.add_command(label="Compare with Another Database...", command=self.compare_schema_with_database)
@@ -2742,7 +2757,8 @@ class MySQLIDLE:
         quick_action(rows[0], "SQL Workspace", self.show_sql_workspace).pack(side=tk.LEFT, padx=3)
         quick_action(rows[0], "Format SQL", self.format_sql_input).pack(side=tk.LEFT, padx=3)
         quick_action(rows[0], "Explain SELECT", self.explain_current_query).pack(side=tk.LEFT, padx=3)
-        quick_action(rows[1], "Schema Explorer", self.show_schema_explorer).pack(side=tk.LEFT, padx=(0, 3))
+        quick_action(rows[1], "Database Dashboard", self.show_database_dashboard, primary=True).pack(side=tk.LEFT, padx=(0, 3))
+        quick_action(rows[1], "Schema Explorer", self.show_schema_explorer).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Result Grid", self.show_grid).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Feature Governance", self.show_feature_governance).pack(side=tk.LEFT, padx=3)
         quick_action(rows[1], "Mobile Companion", self.show_mobile_companion).pack(side=tk.LEFT, padx=3)
@@ -3209,6 +3225,26 @@ class MySQLIDLE:
                 elif kind == "explain_result":
                     analysis, elapsed, sql = event[1:]
                     self.show_explain_report(analysis, elapsed, sql)
+                elif kind == "database_dashboard_result":
+                    self._database_dashboard_pending = False
+                    dashboard = getattr(self, "_database_dashboard_window", None)
+                    if dashboard is not None:
+                        try:
+                            if dashboard.window.winfo_exists():
+                                dashboard.set_loading(False)
+                                dashboard.render(event[1])
+                        except (tk.TclError, ValueError, TypeError):
+                            self._database_dashboard_window = None
+                elif kind == "database_dashboard_error":
+                    self._database_dashboard_pending = False
+                    dashboard = getattr(self, "_database_dashboard_window", None)
+                    if dashboard is not None:
+                        try:
+                            if dashboard.window.winfo_exists():
+                                dashboard.set_loading(False)
+                                dashboard.set_status(f"Dashboard refresh failed: {event[1]}")
+                        except tk.TclError:
+                            self._database_dashboard_window = None
                 elif kind == "schema_result":
                     self.show_schema_window(event[1])
                 elif kind == "schema_diagram_result":
@@ -4035,6 +4071,61 @@ class MySQLIDLE:
         canvas.bind("<MouseWheel>", lambda event: (zoom(1.1 if event.delta > 0 else 1 / 1.1), "break"))
         ttk.Label(outer, text="PK = primary key · UK = unique key · FK = foreign key · Use the scrollbars to navigate.",
                   foreground="#64748b").pack(anchor="w", pady=(8, 0))
+
+    def show_database_dashboard(self):
+        """Open or focus the live, read-only database overview dashboard."""
+        if not self.connected:
+            messagebox.showinfo("Database Dashboard", "Connect to MySQL first.", parent=self.root)
+            return
+        if not self.current_db:
+            messagebox.showinfo("Database Dashboard", "Select a database first.", parent=self.root)
+            return
+        existing = getattr(self, "_database_dashboard_window", None)
+        if existing is not None:
+            try:
+                if existing.window.winfo_exists():
+                    existing.window.deiconify()
+                    existing.window.lift()
+                    self.refresh_database_dashboard()
+                    return
+            except tk.TclError:
+                pass
+        self._database_dashboard_window = DatabaseDashboardWindow(
+            self.root, self.refresh_database_dashboard,
+            self.show_schema_explorer, self.preview_dashboard_table,
+        )
+        self.refresh_database_dashboard()
+
+    def refresh_database_dashboard(self):
+        if self._database_dashboard_pending:
+            dashboard = getattr(self, "_database_dashboard_window", None)
+            if dashboard is not None:
+                dashboard.set_status("A dashboard refresh is already running.")
+            return False
+        if not self.connected or not self.current_db:
+            dashboard = getattr(self, "_database_dashboard_window", None)
+            if dashboard is not None:
+                dashboard.set_status("Connect and select a database before refreshing.")
+            return False
+        self._database_dashboard_pending = True
+        dashboard = getattr(self, "_database_dashboard_window", None)
+        if dashboard is not None:
+            dashboard.set_loading(True)
+        if not self._queue_job("dashboard"):
+            self._database_dashboard_pending = False
+            if dashboard is not None:
+                dashboard.set_loading(False)
+                dashboard.set_status("The database worker is shutting down; refresh was not queued.")
+            return False
+        return True
+
+    def preview_dashboard_table(self, table_name, database):
+        """Preview a table selected from the metadata dashboard using quoted identifiers."""
+        if not self.connected:
+            return
+        quoted_database = quote_schema_identifier(str(database))
+        quoted_table = quote_schema_identifier(str(table_name))
+        self.inject(f"SELECT * FROM {quoted_database}.{quoted_table} LIMIT 100;")
 
     def show_schema_explorer(self):
         if not self.connected:
