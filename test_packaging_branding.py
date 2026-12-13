@@ -193,7 +193,7 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("self.root.deiconify()", startup)
         self.assertIn("self.startup_connect_pending = False", startup)
         self.assertNotIn("self.connect(**dialog.result)", startup)
-        self.assertIn("self.hint_var.set(\\"Unlocked.", startup)
+        self.assertIn("Unlocked. Use File", startup)
         self.assertNotIn("MySQL connection", unlock_dialog)
         self.assertNotIn("MySQL account password", unlock_dialog)
         self.assertIn("verify_password(candidate, self.password_record)", unlock_dialog)
