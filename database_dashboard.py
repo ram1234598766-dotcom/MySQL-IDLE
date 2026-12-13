@@ -247,6 +247,28 @@ def format_uptime(seconds):
     return " ".join(parts)
 
 
+def dashboard_csv_rows(snapshot):
+    """Return a formula-safe CSV matrix for the largest-table snapshot."""
+    data = normalize_dashboard_snapshot(snapshot)
+    header = (
+        "Database", "Table", "Engine", "Estimated rows (approx.)",
+        "Data bytes", "Index bytes", "Total bytes", "Created at", "Updated at",
+    )
+    def safe_text(value):
+        text = str(value or "")
+        if text.lstrip(" \\t\\r\\n").startswith(("=", "+", "-", "@")):
+            return "'" + text
+        return text
+    rows = [header]
+    for item in data["largest_tables"]:
+        rows.append((
+            safe_text(data["database"]), safe_text(item["name"]), safe_text(item["engine"]),
+            item["estimated_rows"], item["data_bytes"], item["index_bytes"], item["total_bytes"],
+            safe_text(item["created_at"]), safe_text(item["updated_at"]),
+        ))
+    return rows
+
+
 def dashboard_summary_text(snapshot):
     data = normalize_dashboard_snapshot(snapshot)
     server, status, summary = data["server"], data["status"], data["summary"]

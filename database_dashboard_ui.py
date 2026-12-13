@@ -1,11 +1,16 @@
 """Native Tkinter presentation for the shared MySQL database dashboard."""
 from __future__ import annotations
 
+import csv
+import os
+import tempfile
 import tkinter as tk
-from tkinter import ttk
+from pathlib import Path
+from tkinter import filedialog, ttk
 
 from database_dashboard import (
-    dashboard_summary_text, format_bytes, format_uptime, normalize_dashboard_snapshot,
+    dashboard_csv_rows, dashboard_summary_text, format_bytes, format_uptime,
+    normalize_dashboard_snapshot,
 )
 
 
@@ -111,6 +116,7 @@ class DatabaseDashboardWindow:
         self.auto_refresh = tk.BooleanVar(value=False)
         ttk.Checkbutton(footer, text="Auto-refresh every 30 seconds", variable=self.auto_refresh, command=self._auto_refresh_changed).pack(side=tk.LEFT)
         ttk.Label(footer, text="Estimated rows are approximate; counters reset when the server restarts.", foreground="#64748B").pack(side=tk.LEFT, padx=(12, 0))
+        ttk.Button(footer, text="Export top 10 CSV", command=self.export_csv).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(footer, text="Copy summary", command=self.copy_summary).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(footer, text="Preview selected table", command=self.preview_selected_table).pack(side=tk.RIGHT)
         self.window.protocol("WM_DELETE_WINDOW", self.close)
@@ -189,6 +195,44 @@ class DatabaseDashboardWindow:
             self.set_status("Select one of the largest tables first.")
             return
         self.preview_callback(str(selected[0]), self.snapshot["database"])
+
+    def export_csv(self):
+        """Save the bounded largest-table snapshot with spreadsheet-safe text cells."""
+        if not self.snapshot:
+            self.set_status("Refresh the dashboard before exporting a snapshot.")
+            return False
+        database = self.snapshot["database"] or "database"
+        suggested = "".join(char if char.isalnum() or char in "-_." else "_" for char in database)[:64]
+        selected = filedialog.asksaveasfilename(
+            parent=self.window, title="Export database dashboard",
+            initialfile=f"{suggested or 'database'}-dashboard-top-tables.csv",
+            defaultextension=".csv",
+            filetypes=(("CSV files", "*.csv"), ("All files", "*.*")),
+        )
+        if not selected:
+            return False
+        destination = Path(selected)
+        temporary = None
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary_name = tempfile.mkstemp(
+                prefix=destination.name + ".", suffix=".tmp", dir=str(destination.parent)
+            )
+            temporary = Path(temporary_name)
+            with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as handle:
+                csv.writer(handle).writerows(dashboard_csv_rows(self.snapshot))
+            os.replace(temporary, destination)
+            self.set_status(f"Dashboard CSV exported: {destination.name}")
+            return True
+        except OSError as exc:
+            self.set_status(f"Dashboard CSV export failed: {exc}")
+            return False
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def copy_summary(self):
         if not self.snapshot:

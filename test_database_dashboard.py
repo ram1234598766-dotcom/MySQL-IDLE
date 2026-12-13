@@ -3,6 +3,7 @@ import unittest
 
 from database_dashboard import (
     collect_database_dashboard,
+    dashboard_csv_rows,
     dashboard_summary_text,
     format_bytes,
     format_uptime,
@@ -109,6 +110,25 @@ class DatabaseDashboardTests(unittest.TestCase):
         self.assertEqual(len(result["engines"]), 20)
         self.assertEqual(len(result["largest_tables"]), 10)
         self.assertFalse(result["server"]["read_only"])
+
+    def test_dashboard_csv_is_bounded_and_neutralizes_formula_like_identifiers(self):
+        payload = {
+            "database": "=evil_database",
+            "summary": {},
+            "largest_tables": [
+                {"name": "+HYPERLINK(1)", "engine": "@cmd", "estimated_rows": 3,
+                 "data_bytes": 12, "index_bytes": 4, "total_bytes": 16},
+                {"name": "normal_table", "engine": "InnoDB", "estimated_rows": 1,
+                 "data_bytes": 4, "index_bytes": 0, "total_bytes": 4},
+            ],
+        }
+        rows = dashboard_csv_rows(payload)
+        self.assertEqual(rows[0][0], "Database")
+        self.assertEqual(rows[1][0], "'=evil_database")
+        self.assertEqual(rows[1][1], "'+HYPERLINK(1)")
+        self.assertEqual(rows[1][2], "'@cmd")
+        self.assertEqual(rows[1][3:7], (3, 12, 4, 16))
+        self.assertEqual(len(rows), 3)
 
     def test_dashboard_summary_is_redacted_metadata_only_and_formatters_are_stable(self):
         snapshot = collect_database_dashboard(FakeDashboardConnection(), "sales")
