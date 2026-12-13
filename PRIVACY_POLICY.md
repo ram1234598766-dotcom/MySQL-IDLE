@@ -1,6 +1,6 @@
 # Privacy Policy — MySQL IDLE Mobile
 
-**Effective date:** October 15, 2026
+**Effective date:** December 13, 2026
 
 > **Release checklist:** Before submitting to Google Play, replace the support-contact placeholder below with a real, monitored email address or privacy-request form. Keep the Play Console contact and this policy current.
 
@@ -18,10 +18,11 @@ The Android app does not contain advertising or analytics SDKs in the current re
 
 To provide the feature the user requests, the app can handle the following information:
 
-- **Desktop connection details:** The HTTPS address of the Windows companion is saved in Android app preferences so the user does not need to re-enter it each time. The certificate fingerprint is entered for the active connection and held in memory for verification.
+- **Desktop connection details:** The HTTPS address and SHA-256 certificate fingerprint of the Windows companion are saved in Android app preferences so the user does not need to re-enter them each time. The user can remove both using **Forget saved desktop** or by clearing the app's data. This is public connection/certificate identity information, not a MySQL password.
 - **Pairing and authentication:** The user enters the Windows MySQL IDLE master password and a temporary pairing code. The values are sent to the user-configured Windows companion over HTTPS to verify and establish a session. The app does not intentionally save the master password or pairing code in persistent Android preferences.
 - **Database connection information:** After pairing, the user can enter a MySQL host, port, username, password, database name and optional TLS/CA settings. These details are sent over the encrypted connection to the user's Windows companion, which makes the MySQL/MariaDB connection. The Android app does not intentionally store the MySQL password in persistent app preferences.
 - **SQL and query results:** SQL statements, query metadata and result data are sent to or received from the user's Windows companion to run the functions the user requests. Query history is kept in page memory for the active session and cleared on disconnect or session expiry. If the user exports query results, the resulting file may be saved to a location the user chooses.
+- **Local preferences and saved snippets:** The app stores the selected light/dark theme in WebView local storage. If the user explicitly saves an SQL snippet, its name and SQL text are stored as plain text in that WebView origin's local storage on the device. Up to 25 snippets of up to 50,000 characters each are supported. Snippets are not encrypted or synchronized to a developer service. The user can delete individual snippets from the editor or clear the app's data. Users should not save passwords, tokens or other secrets in snippets. Loading a snippet only places SQL in the editor; it does not execute it.
 - **Technical/network data:** The app necessarily uses the user-supplied private-network endpoint and network connection status to communicate with the Windows companion.
 
 A SQL statement or query result can itself contain personal, confidential or other sensitive information from the database chosen by the user. Users should apply the same care to SQL and results as to the underlying database.
