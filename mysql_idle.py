@@ -3057,15 +3057,27 @@ class MySQLIDLE:
         gap_x, gap_y, margin = 110, 65, 50
         columns_per_row = 3
         node_data = {}
+        prepared = []
+        row_heights = []
         for index, table in enumerate(tables):
             name = str(table.get("name", ""))
             column_list = snapshot.get("columns", {}).get(name, [])
             indexes = snapshot.get("indexes", {}).get(name, [])
             index_columns = {column for item in indexes for column in item.get("columns", [])}
-            height = 34 + max(1, len(column_list)) * 23 + 26
+            height = max(170, 34 + max(1, len(column_list)) * 23 + 26)
             row, col = divmod(index, columns_per_row)
+            if row >= len(row_heights):
+                row_heights.append(0)
+            row_heights[row] = max(row_heights[row], height)
+            prepared.append((table, name, column_list, index_columns, height, row, col))
+        row_tops = []
+        current_y = margin
+        for height in row_heights:
+            row_tops.append(current_y)
+            current_y += height + gap_y
+        for table, name, column_list, index_columns, height, row, col in prepared:
             x = margin + col * (node_width + gap_x)
-            y = margin + row * (max(170, height) + gap_y)
+            y = row_tops[row]
             node_data[name] = {
                 "x": x, "y": y, "width": node_width, "height": height,
                 "columns": column_list, "index_columns": index_columns,
@@ -3081,7 +3093,7 @@ class MySQLIDLE:
         # Relationships are drawn first so the table cards remain legible.
         for relation in foreign_keys:
             source = node_data.get(relation.get("table"))
-            target = node_data.get(relation.get("referenced_table"))
+            target = node_data.get(relation.get("referenced_table")) if relation.get("referenced_schema") in (None, "", snapshot.get("database")) else None
             if not source or not target:
                 continue
             sx = source["x"] + source["width"]
@@ -3130,9 +3142,7 @@ class MySQLIDLE:
                     canvas.create_line(x + 8, cy + 22, x + w - 8, cy + 22,
                                        fill="#e2e8f0", width=1)
         total_width = margin * 2 + columns_per_row * node_width + (columns_per_row - 1) * gap_x
-        rows = (len(tables) + columns_per_row - 1) // columns_per_row
-        row_height = max((node["height"] for node in node_data.values()), default=170)
-        total_height = margin * 2 + rows * row_height + max(0, rows - 1) * gap_y
+        total_height = margin + sum(row_heights) + max(0, len(row_heights) - 1) * gap_y + margin
         canvas.configure(scrollregion=(0, 0, total_width, total_height))
 
         def zoom(factor):
@@ -3194,6 +3204,9 @@ class MySQLIDLE:
             messagebox.showinfo("ER Diagram", "SVG diagram exported successfully.", parent=win)
 
         ttk.Button(toolbar, text="Export SVG…", command=export_svg).pack(side=tk.RIGHT, padx=(8, 2))
+        canvas.bind("<ButtonPress-1>", lambda event: canvas.scan_mark(event.x, event.y))
+        canvas.bind("<B1-Motion>", lambda event: canvas.scan_dragto(event.x, event.y, gain=1))
+        canvas.bind("<MouseWheel>", lambda event: (zoom(1.1 if event.delta > 0 else 1 / 1.1), "break"))
         ttk.Label(outer, text="PK = primary key · UK = unique key · FK = foreign key · Use the scrollbars to navigate.",
                   foreground="#64748b").pack(anchor="w", pady=(8, 0))
 
