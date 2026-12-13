@@ -191,7 +191,7 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("if initial_page or shell_was_hidden:", connect_flow)
         self.assertIn("require_master_password=initial_page", connect_flow)
 
-    def test_returning_user_startup_uses_master_only_unlock_before_showing_workspace(self):
+    def test_returning_user_uses_master_only_unlock_and_encrypted_auto_connect(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
         unlock_start = desktop.index("class MasterPasswordDialog")
         unlock_end = desktop.index("# Serialized database worker", unlock_start)
@@ -203,10 +203,11 @@ class PackagingBrandingTests(unittest.TestCase):
 
         self.assertIn("load_password_record(MASTER_PASSWORD_PATH)", startup)
         self.assertIn("MasterPasswordDialog(self.root, password_record)", startup)
-        self.assertIn("self.root.deiconify()", startup)
+        self.assertIn("load_encrypted_mysql_credentials(", startup)
+        self.assertIn("self.connect(**credentials)", startup)
+        self.assertIn("create_mysql_credentials_key(master_password)", startup)
         self.assertIn("self.startup_connect_pending = False", startup)
-        self.assertNotIn("self.connect(**dialog.result)", startup)
-        self.assertIn("Unlocked. Use File", startup)
+        self.assertIn("One-time setup", startup)
         self.assertNotIn("MySQL connection", unlock_dialog)
         self.assertEqual(unlock_dialog.count("ttk.Entry("), 1)
         self.assertNotIn('"host"', unlock_dialog)
@@ -215,6 +216,8 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertNotIn("self.FIELDS", unlock_dialog)
         self.assertIn("verify_password(candidate, self.password_record)", unlock_dialog)
         self.assertIn("backup_password_record(MASTER_PASSWORD_PATH)", unlock_dialog)
+        self.assertIn("backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)", unlock_dialog)
+        self.assertIn("self.master_password = candidate", unlock_dialog)
         self.assertIn("root.after_idle(app.startup_authenticate)", main)
         self.assertNotIn("root.after_idle(app.connect_dialog)", main)
 
