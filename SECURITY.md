@@ -5,6 +5,9 @@
 - The desktop and mobile apps do not persist the MySQL password entered in the connection dialog. Connection preferences contain host, port, user, database, TLS choice and optional CA path only.
 - Desktop SQL history is memory-only by default. To explicitly opt into disk persistence, set `MYSQLIDLE_SAVE_HISTORY=1` in the environment before launching MySQL IDLE. Upgrading from a version that stored SQL history scrubs the saved history on the next launch when the option is disabled.
 - Mobile query history is held in page memory only and is cleared on disconnect or session expiry.
+- Connection profiles are explicitly saved in local settings and contain only host, port, username, database and TLS options; passwords are excluded during both profile normalization and config writes.
+- SQL bookmarks are saved only after an explicit confirmation, in plain text in local settings, with a limit of 25 entries and 50,000 characters each. Loading a bookmark does not execute it. Treat bookmark contents as potentially sensitive and do not include credentials, tokens or secrets.
+- Desktop SQL Workspace tabs are memory-only until the user explicitly saves a `.sql` file. Workspace SQL is submitted through the same Feature Governance preflight and serialized database worker as shell statements.
 - SQL snippets are persisted only after the user explicitly saves them. They are stored as plain text in the WebView's local storage, bounded to 25 snippets and 50,000 characters per snippet; they are not encrypted, synced, or executed when loaded. Do not put credentials or tokens in saved snippets.
 - Prefer a dedicated MySQL account with only the permissions needed for the work. The application intentionally executes arbitrary SQL for authenticated sessions; pairing does not reduce database privileges.
 
