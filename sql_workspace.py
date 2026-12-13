@@ -197,7 +197,7 @@ class SQLWorkspaceWindow:
         editor_frame = ttk.Frame(frame)
         editor_frame.pack(fill=tk.BOTH, expand=True)
         editor = tk.Text(
-            editor_frame, wrap=tk.NONE, undo=True, maxundo=-1,
+            editor_frame, wrap=tk.NONE, undo=True,
             font=("Consolas", 11), padx=12, pady=10,
             background="#FFFFFF", foreground="#172033", insertbackground="#2563EB",
             selectbackground="#C9DDFB", relief=tk.FLAT,
@@ -341,8 +341,11 @@ class SQLWorkspaceWindow:
         if not sql.strip():
             self.status.set("Enter SQL before running.")
             return
-        self.run_sql(sql, tab["title"])
-        self.status.set(f"Submitted {tab['title']} to the guarded database worker.")
+        submitted = self.run_sql(sql, tab["title"])
+        if submitted:
+            self.status.set(f"Submitted SQL from {tab['title']} to the guarded database worker.")
+        else:
+            self.status.set("SQL was not submitted. Check the MySQL IDLE shell for the connection or policy message.")
 
     def _save_bookmarks(self):
         self.config["sql_bookmarks"] = sanitize_sql_bookmarks(self.bookmarks)
@@ -392,7 +395,7 @@ class SQLWorkspaceWindow:
             self.status.set("Choose a saved SQL bookmark.")
             return
         current = tab["editor"].get("1.0", "end-1c")
-        if current.strip() and not messagebox.askyesno(
+        if current.strip() and current != bookmark["sql"] and not messagebox.askyesno(
             "Replace editor contents?",
             "Replace the current tab's SQL text with this bookmark? The bookmark will not execute.",
             parent=self.window,
