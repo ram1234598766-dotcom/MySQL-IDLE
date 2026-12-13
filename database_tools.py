@@ -97,10 +97,8 @@ def render_add_column_definition(column):
             else:
                 parts.extend(["DEFAULT", _sql_string(default_text)])
 
-        if "auto_increment" in extra_lower:
-            parts.append("AUTO_INCREMENT")
         update_match = re.search(
-            r"on update (CURRENT_TIMESTAMP(?:\(\d+\))?)", extra, re.IGNORECASE
+            r"on update (CURRENT_TIMESTAMP(?:\(\d*\))?)", extra, re.IGNORECASE
         )
         if update_match:
             parts.extend(["ON UPDATE", update_match.group(1)])
@@ -135,6 +133,7 @@ def _definition_signature(column):
         str(column.get("character_set") or "").casefold(),
         str(column.get("collation") or "").casefold(),
         str(column.get("default") or ""),
+        str(column.get("comment") or ""),
     )
 
 
