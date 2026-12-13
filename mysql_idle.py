@@ -4809,7 +4809,7 @@ class MySQLIDLE:
         try:
             messagebox.showerror(
                 f"{APP_NAME} encountered an error",
-                f"{exc_value}\\n\\nDetails were saved to the application log in:\\n{LOG_DIR}",
+                f"{exc_value}\n\nDetails were saved to the application log in:\n{LOG_DIR}",
                 parent=self.root,
             )
         except Exception:
