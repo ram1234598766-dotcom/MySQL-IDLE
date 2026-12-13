@@ -5910,6 +5910,81 @@ def _show_startup_error(title, message):
         print(f"{title}: {message}", file=os.sys.stderr)
 
 
+def _run_startup_authentication(app, root):
+    """Keep Tk startup callback failures from stranding the app in a hidden process.
+
+    Before the master password is verified, offer a retry or a clean exit. Once the
+    master password has been verified, recover to the main workspace so the user can
+    retry the database connection manually. Never reset or rewrite either password
+    as part of this recovery path.
+    """
+    try:
+        return app.startup_authenticate()
+    except Exception as exc:
+        logging.exception("Unhandled exception during MySQL IDLE startup authentication")
+        detail = (
+            f"{type(exc).__name__}: {exc}\n\n"
+            f"Diagnostic log: {LOG_DIR / 'application.log'}"
+        )
+
+        if bool(getattr(app, "master_authenticated", False)):
+            # The authentication boundary has already been crossed. It is safe to
+            # reveal the workspace, even if automatic credential loading or
+            # reconnection failed; the user can retry from File -> Connect.
+            try:
+                root.deiconify()
+                root.lift()
+                hint_var = getattr(app, "hint_var", None)
+                if hint_var is not None:
+                    hint_var.set("Master password verified · startup recovery mode")
+                update_status = getattr(app, "update_status", None)
+                if callable(update_status):
+                    update_status()
+            except (AttributeError, tk.TclError):
+                logging.exception("Could not reveal the authenticated startup recovery workspace")
+            try:
+                messagebox.showerror(
+                    f"{APP_NAME} startup recovery",
+                    "Your master password was verified, but an unexpected startup step failed. "
+                    "The workspace has been opened so you can retry from File → Connect. "
+                    "No master-password or MySQL credential files were reset or deleted.\n\n"
+                    + detail,
+                    parent=root,
+                )
+            except tk.TclError:
+                logging.exception("Could not display the startup recovery message")
+            return False
+
+        try:
+            retry = messagebox.askretrycancel(
+                f"{APP_NAME} could not finish starting",
+                "An unexpected error occurred before the master password was verified. "
+                "The workspace will remain locked. Retry startup or exit; saved credentials "
+                "will not be reset or changed.\n\n" + detail,
+                parent=root,
+            )
+        except tk.TclError:
+            logging.exception("Could not display the startup retry dialog")
+            retry = False
+
+        if retry:
+            try:
+                root.after_idle(lambda: _run_startup_authentication(app, root))
+                return False
+            except tk.TclError:
+                logging.exception("Could not schedule a startup retry")
+
+        try:
+            app.on_close()
+        except Exception:
+            logging.exception("Could not close MySQL IDLE after a startup failure")
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+        return False
+
+
 def main():
     try:  # Crisp text on high-DPI Windows screens.
         import ctypes
@@ -5941,7 +6016,7 @@ def main():
         app = MySQLIDLE(root)
         # First run creates the master password and configures the initial DB
         # connection. Returning users see only the dedicated master-password unlock.
-        root.after_idle(app.startup_authenticate)
+        root.after_idle(lambda: _run_startup_authentication(app, root))
         root.mainloop()
     except Exception as exc:
         logging.exception("Fatal application startup/runtime error")
