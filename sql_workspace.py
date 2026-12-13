@@ -245,6 +245,7 @@ class SQLWorkspaceWindow:
             ("Save As…", self.save_current_as, "save_as_button"),
             ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
             ("Format", self.format_current, "format_button"),
+            ("Find / Replace  (Ctrl+F)", self.toggle_find, "find_button"),
             ("Close Tab", self.close_current_tab, "close_button"),
         ):
             button = ttk.Button(toolbar, text=label, command=command)
@@ -252,7 +253,26 @@ class SQLWorkspaceWindow:
             if attribute:
                 setattr(self, attribute, button)
 
-        bookmark_bar = ttk.LabelFrame(shell, text="Saved SQL bookmarks", padding=(8, 6))
+        self.find_bar = ttk.Frame(shell)
+        self.find_var = tk.StringVar()
+        self.replace_var = tk.StringVar()
+        ttk.Label(self.find_bar, text="Find").pack(side=tk.LEFT, padx=(0, 6))
+        self.find_entry = ttk.Entry(self.find_bar, textvariable=self.find_var, width=28)
+        self.find_entry.pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(self.find_bar, text="Replace").pack(side=tk.LEFT, padx=(0, 6))
+        self.replace_entry = ttk.Entry(self.find_bar, textvariable=self.replace_var, width=24)
+        self.replace_entry.pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(self.find_bar, text="Previous", command=lambda: self.find_next(backwards=True)).pack(side=tk.LEFT, padx=2)
+        ttk.Button(self.find_bar, text="Next", command=self.find_next).pack(side=tk.LEFT, padx=2)
+        ttk.Button(self.find_bar, text="Replace", command=self.replace_current).pack(side=tk.LEFT, padx=2)
+        ttk.Button(self.find_bar, text="Replace All", command=self.replace_all).pack(side=tk.LEFT, padx=2)
+        ttk.Button(self.find_bar, text="Close", command=self.toggle_find).pack(side=tk.LEFT, padx=(8, 0))
+        self.find_entry.bind("<Return>", lambda _event: (self.find_next(), "break")[1])
+        self.find_entry.bind("<Shift-Return>", lambda _event: (self.find_next(backwards=True), "break")[1])
+        self.replace_entry.bind("<Return>", lambda _event: (self.replace_current(), "break")[1])
+
+        self.bookmark_bar = ttk.LabelFrame(shell, text="Saved SQL bookmarks", padding=(8, 6))
+        bookmark_bar = self.bookmark_bar
         bookmark_bar.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(bookmark_bar, text="Bookmark").pack(side=tk.LEFT, padx=(0, 6))
         self.bookmark_name = tk.StringVar()
@@ -278,7 +298,11 @@ class SQLWorkspaceWindow:
         self.notebook.pack(fill=tk.BOTH, expand=True)
         self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self._refresh_controls())
         self.status = tk.StringVar(value="SQL tabs remain in memory until you explicitly save a .sql file.")
-        ttk.Label(shell, textvariable=self.status, anchor="w").pack(fill=tk.X, pady=(7, 0))
+        self.editor_stats = tk.StringVar(value="Ln 1, Col 1 · 1 line · 0 chars")
+        status_bar = ttk.Frame(shell)
+        status_bar.pack(fill=tk.X, pady=(7, 0))
+        ttk.Label(status_bar, textvariable=self.status, anchor="w").pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(status_bar, textvariable=self.editor_stats, anchor="e", foreground="#64748B").pack(side=tk.RIGHT)
 
         self.new_tab()
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
@@ -288,6 +312,9 @@ class SQLWorkspaceWindow:
         self.window.bind("<Control-n>", lambda _event: (self.new_tab(), "break")[1])
         self.window.bind("<Control-o>", lambda _event: (self.open_file(), "break")[1])
         self.window.bind("<Control-s>", lambda _event: (self.save_current(), "break")[1])
+        self.window.bind("<Control-f>", lambda _event: (self.toggle_find(), "break")[1])
+        self.window.bind("<F3>", lambda _event: (self.find_next(), "break")[1])
+        self.window.bind("<Shift-F3>", lambda _event: (self.find_next(backwards=True), "break")[1])
 
     def _current_tab(self):
         selected = self.notebook.select()
@@ -323,32 +350,274 @@ class SQLWorkspaceWindow:
             tab["dirty"] = True
             self._sync_tab_caption(tab)
             self.status.set("Unsaved SQL changes are held in memory only.")
+            self._schedule_highlight(tab)
+            self._update_editor_stats(tab)
+
+    def _schedule_highlight(self, tab):
+        pending = tab.get("highlight_after_id")
+        if pending:
+            try:
+                self.window.after_cancel(pending)
+            except tk.TclError:
+                pass
+        try:
+            tab["highlight_after_id"] = self.window.after(
+                90, lambda item=tab: self._apply_syntax_highlighting(item)
+            )
+        except tk.TclError:
+            tab["highlight_after_id"] = None
+
+    def _apply_syntax_highlighting(self, tab):
+        editor = tab.get("editor")
+        if editor is None:
+            return
+        try:
+            if not editor.winfo_exists():
+                return
+            tab["highlight_after_id"] = None
+            for tag in ("sql_keyword", "sql_type", "sql_function", "sql_string",
+                        "sql_number", "sql_comment", "sql_constant"):
+                editor.tag_remove(tag, "1.0", "end")
+            source = editor.get("1.0", "end-1c")
+            tag_names = {
+                "keyword": "sql_keyword",
+                "type": "sql_type",
+                "function": "sql_function",
+                "string": "sql_string",
+                "number": "sql_number",
+                "comment": "sql_comment",
+                "constant": "sql_constant",
+            }
+            for kind, start, end in sql_highlight_spans(source):
+                tag = tag_names.get(kind)
+                if tag:
+                    editor.tag_add(tag, f"1.0+{start}c", f"1.0+{end}c")
+            editor.tag_raise("sel")
+            self._update_current_line(tab)
+        except tk.TclError:
+            return
+
+    def _update_current_line(self, tab):
+        editor = tab.get("editor")
+        if editor is None:
+            return
+        try:
+            editor.tag_remove("sql_current_line", "1.0", "end")
+            line = editor.index("insert").split(".")[0]
+            editor.tag_add("sql_current_line", f"{line}.0", f"{line}.0 lineend")
+            editor.tag_lower("sql_current_line")
+            editor.tag_raise("sel")
+        except tk.TclError:
+            pass
+
+    def _update_editor_stats(self, tab):
+        editor = tab.get("editor")
+        if editor is None:
+            return
+        try:
+            if tab is not self._current_tab():
+                return
+            line, column = editor.index("insert").split(".")
+            source = editor.get("1.0", "end-1c")
+            line_count = int(editor.index("end-1c").split(".")[0])
+            self.editor_stats.set(
+                f"Ln {int(line)}, Col {int(column) + 1} · "
+                f"{line_count} line(s) · {len(source):,} chars"
+            )
+            self._update_current_line(tab)
+            self._redraw_gutter(tab)
+        except (tk.TclError, ValueError):
+            pass
+
+    def _on_editor_yview(self, tab, first, last):
+        try:
+            tab["yscrollbar"].set(first, last)
+            self._redraw_gutter(tab)
+        except (KeyError, tk.TclError):
+            pass
+
+    def _redraw_gutter(self, tab):
+        editor = tab.get("editor")
+        gutter = tab.get("gutter")
+        if editor is None or gutter is None:
+            return
+        try:
+            gutter.delete("all")
+            first_line = int(editor.index("@0,0").split(".")[0])
+            last_line = int(editor.index(f"@0,{max(0, editor.winfo_height() - 1)}").split(".")[0]) + 1
+            current_line = int(editor.index("insert").split(".")[0])
+            for line in range(first_line, last_line + 1):
+                info = editor.dlineinfo(f"{line}.0")
+                if info:
+                    y, height = info[1], info[3]
+                    gutter.create_text(
+                        38, y + height / 2, anchor="e", text=str(line),
+                        fill="#2563EB" if line == current_line else "#8492A6",
+                        font=("Segoe UI", 9, "bold" if line == current_line else "normal"),
+                    )
+        except (tk.TclError, ValueError):
+            pass
+
+    def toggle_find(self):
+        if self.find_bar.winfo_manager():
+            self.find_bar.pack_forget()
+            tab = self._current_tab()
+            if tab:
+                tab["editor"].focus_set()
+            return
+        self.find_bar.pack(fill=tk.X, pady=(0, 8), before=self.bookmark_bar)
+        tab = self._current_tab()
+        if tab:
+            selected = tab["editor"].tag_ranges("sel")
+            if len(selected) >= 2:
+                self.find_var.set(tab["editor"].get(selected[0], selected[1]))
+        self.find_entry.focus_set()
+        self.find_entry.selection_range(0, tk.END)
+
+    def find_next(self, backwards=False):
+        tab = self._current_tab()
+        needle = self.find_var.get()
+        if tab is None or not needle:
+            self.status.set("Enter text to find in the current SQL tab.")
+            return False
+        editor = tab["editor"]
+        selection = editor.tag_ranges("sel")
+        start = editor.index("insert")
+        if len(selection) >= 2:
+            start = editor.index(selection[0] if backwards else selection[1])
+        try:
+            if backwards:
+                match = editor.search(needle, start, stopindex="1.0", backwards=True, nocase=True)
+                if not match:
+                    match = editor.search(needle, "end-1c", stopindex=start, backwards=True, nocase=True)
+            else:
+                match = editor.search(needle, start, stopindex="end-1c", nocase=True)
+                if not match:
+                    match = editor.search(needle, "1.0", stopindex=start, nocase=True)
+            editor.tag_remove("sql_search_match", "1.0", "end")
+            if not match:
+                self.status.set(f"No match for {needle!r} in the current SQL tab.")
+                return False
+            finish = editor.index(f"{match}+{len(needle)}c")
+            editor.tag_add("sql_search_match", match, finish)
+            editor.tag_remove("sel", "1.0", "end")
+            editor.tag_add("sel", match, finish)
+            editor.mark_set("insert", finish if not backwards else match)
+            editor.see(match)
+            editor.focus_set()
+            self.status.set(f"Found match at line {editor.index(match).split('.')[0]}.")
+            self._update_editor_stats(tab)
+            return True
+        except tk.TclError:
+            self.status.set("Search could not be completed for this editor.")
+            return False
+
+    def replace_current(self):
+        tab = self._current_tab()
+        needle = self.find_var.get()
+        if tab is None or not needle:
+            self.status.set("Enter text to find before replacing.")
+            return False
+        editor = tab["editor"]
+        selection = editor.tag_ranges("sel")
+        if len(selection) < 2 or editor.get(selection[0], selection[1]).casefold() != needle.casefold():
+            if not self.find_next():
+                return False
+            selection = editor.tag_ranges("sel")
+        if len(selection) < 2:
+            return False
+        start = editor.index(selection[0])
+        editor.delete(selection[0], selection[1])
+        replacement = self.replace_var.get()
+        editor.insert(start, replacement)
+        editor.mark_set("insert", f"{start}+{len(replacement)}c")
+        editor.edit_modified(True)
+        self.status.set("One occurrence replaced.")
+        return self.find_next()
+
+    def replace_all(self):
+        tab = self._current_tab()
+        needle = self.find_var.get()
+        if tab is None or not needle:
+            self.status.set("Enter text to find before using Replace All.")
+            return 0
+        editor = tab["editor"]
+        matches = []
+        cursor = "1.0"
+        try:
+            while True:
+                match = editor.search(needle, cursor, stopindex="end-1c", nocase=True)
+                if not match:
+                    break
+                finish = editor.index(f"{match}+{len(needle)}c")
+                matches.append((match, finish))
+                cursor = finish
+            if not matches:
+                self.status.set(f"No match for {needle!r} in the current SQL tab.")
+                return 0
+            replacement = self.replace_var.get()
+            for start, finish in reversed(matches):
+                editor.delete(start, finish)
+                editor.insert(start, replacement)
+            editor.tag_remove("sql_search_match", "1.0", "end")
+            editor.edit_modified(True)
+            self.status.set(f"Replaced {len(matches):,} occurrence(s).")
+            return len(matches)
+        except tk.TclError:
+            self.status.set("Replace All could not be completed for this editor.")
+            return 0
 
     def new_tab(self, content="", title=None, path=None):
         self._tab_sequence += 1
         frame = ttk.Frame(self.notebook)
         editor_frame = ttk.Frame(frame)
         editor_frame.pack(fill=tk.BOTH, expand=True)
+        gutter = tk.Canvas(
+            editor_frame, width=46, background="#F1F5FA",
+            highlightthickness=0, borderwidth=0,
+        )
+        gutter.pack(side=tk.LEFT, fill=tk.Y)
         editor = tk.Text(
             editor_frame, wrap=tk.NONE, undo=True,
             font=("Consolas", 11), padx=12, pady=10,
             background="#FFFFFF", foreground="#172033", insertbackground="#2563EB",
             selectbackground="#C9DDFB", relief=tk.FLAT,
+            highlightthickness=1, highlightbackground="#DCE5F0",
+            highlightcolor="#93B4E8", tabs=("4c",),
         )
         ys = ttk.Scrollbar(editor_frame, orient=tk.VERTICAL, command=editor.yview)
         xs = ttk.Scrollbar(editor_frame, orient=tk.HORIZONTAL, command=editor.xview)
-        editor.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
         xs.pack(side=tk.BOTTOM, fill=tk.X)
         ys.pack(side=tk.RIGHT, fill=tk.Y)
-        editor.pack(fill=tk.BOTH, expand=True)
+        editor.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        editor.tag_configure("sql_current_line", background="#F5F8FD")
+        editor.tag_configure("sql_keyword", foreground="#2457C5", font=("Consolas", 11, "bold"))
+        editor.tag_configure("sql_type", foreground="#7C3AED")
+        editor.tag_configure("sql_function", foreground="#0F766E", font=("Consolas", 11, "bold"))
+        editor.tag_configure("sql_string", foreground="#16803C")
+        editor.tag_configure("sql_number", foreground="#B45309")
+        editor.tag_configure("sql_comment", foreground="#8995A7", font=("Consolas", 11, "italic"))
+        editor.tag_configure("sql_constant", foreground="#C2410C", font=("Consolas", 11, "bold"))
+        editor.tag_configure("sql_search_match", background="#FDE68A", foreground="#422006")
+        editor.tag_lower("sql_current_line")
 
         tab = {
             "frame": frame,
             "editor": editor,
+            "gutter": gutter,
+            "yscrollbar": ys,
+            "highlight_after_id": None,
             "title": title or f"Query {self._tab_sequence}",
             "path": Path(path) if path else None,
             "dirty": False,
         }
+        editor.configure(yscrollcommand=lambda first, last, item=tab: self._on_editor_yview(item, first, last))
+        gutter.bind("<Button-1>", lambda event, widget=editor: (widget.mark_set("insert", widget.index(f"@0,{event.y}")), widget.focus_set()))
+        editor.bind("<KeyRelease>", lambda _event, item=tab: self._update_editor_stats(item), add="+")
+        editor.bind("<ButtonRelease-1>", lambda _event, item=tab: self._update_editor_stats(item), add="+")
+        editor.bind("<Configure>", lambda _event, item=tab: self._redraw_gutter(item), add="+")
+        editor.bind("<MouseWheel>", lambda _event, item=tab: self._redraw_gutter(item), add="+")
         self.tabs.append(tab)
         self.notebook.add(frame, text=tab["title"])
         self.notebook.select(frame)
@@ -359,6 +628,8 @@ class SQLWorkspaceWindow:
             self._set_tab_content(tab, content, path=path, title=title)
         else:
             editor.edit_modified(False)
+        self._schedule_highlight(tab)
+        self._update_editor_stats(tab)
         editor.focus_set()
         self._refresh_controls()
         return tab
@@ -366,7 +637,7 @@ class SQLWorkspaceWindow:
     def _refresh_controls(self):
         tab = self._current_tab()
         enabled = tab is not None
-        for widget_name in ("save", "save_as", "run", "format", "close"):
+        for widget_name in ("save", "save_as", "run", "format", "find", "close"):
             widget = getattr(self, widget_name + "_button", None)
             if widget is not None:
                 widget.configure(state=tk.NORMAL if enabled else tk.DISABLED)
@@ -568,6 +839,12 @@ class SQLWorkspaceWindow:
                 return
             if choice and not self._save_tab(tab):
                 return
+        pending = tab.get("highlight_after_id")
+        if pending:
+            try:
+                self.window.after_cancel(pending)
+            except tk.TclError:
+                pass
         self.notebook.forget(tab["frame"])
         self.tabs.remove(tab)
         tab["frame"].destroy()
@@ -579,6 +856,12 @@ class SQLWorkspaceWindow:
     def close_window(self):
         while self.tabs:
             tab = self._current_tab() or self.tabs[-1]
+            pending = tab.get("highlight_after_id")
+            if pending:
+                try:
+                    self.window.after_cancel(pending)
+                except tk.TclError:
+                    pass
             if tab["dirty"]:
                 choice = messagebox.askyesnocancel(
                     "Unsaved SQL changes",
