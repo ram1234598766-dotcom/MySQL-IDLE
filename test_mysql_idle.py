@@ -514,6 +514,39 @@ class SplitSQLTests(unittest.TestCase):
 
 
 class ConnectionProfileTests(unittest.TestCase):
+    def test_experience_mode_switch_shows_exactly_one_toolbar_layout(self):
+        class FakeVar:
+            def __init__(self):
+                self.value = None
+
+            def set(self, value):
+                self.value = value
+
+        class FakePanel:
+            def __init__(self):
+                self.visible = False
+
+            def pack_forget(self):
+                self.visible = False
+
+            def pack(self, **_kwargs):
+                self.visible = True
+
+        app = types.SimpleNamespace(
+            experience_mode_var=FakeVar(),
+            cfg={},
+            beginner_guide_frame=FakePanel(),
+            developer_toolbar=FakePanel(),
+        )
+        mysql_idle.MySQLIDLE.set_experience_mode(app, "developer", persist=False, announce=False)
+        self.assertFalse(app.beginner_guide_frame.visible)
+        self.assertTrue(app.developer_toolbar.visible)
+        self.assertEqual(app.experience_mode, "developer")
+        mysql_idle.MySQLIDLE.set_experience_mode(app, "beginner", persist=False, announce=False)
+        self.assertTrue(app.beginner_guide_frame.visible)
+        self.assertFalse(app.developer_toolbar.visible)
+        self.assertEqual(app.experience_mode, "beginner")
+
     def test_experience_mode_normalizes_supported_and_unknown_values(self):
         self.assertEqual(mysql_idle.normalize_experience_mode("beginner"), "beginner")
         self.assertEqual(mysql_idle.normalize_experience_mode("Developer"), "developer")
