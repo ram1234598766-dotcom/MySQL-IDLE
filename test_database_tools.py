@@ -67,6 +67,25 @@ class SchemaComparisonTests(unittest.TestCase):
                 "token", "varchar(64)", "NO", "UUID()", "DEFAULT_GENERATED"
             ))
 
+    def test_missing_keyed_or_required_without_default_columns_are_manual(self):
+        result = build_schema_comparison(
+            "src", "dst",
+            source_tables=["users"], target_tables=["users"],
+            source_columns={
+                "users": [
+                    col("id", "int", "NO", None, "auto_increment", key="PRI"),
+                    col("status", "varchar(20)", "NO"),
+                ],
+            },
+            target_columns={"users": []},
+        )
+        self.assertEqual(result["summary"]["generated_statements"], 0)
+        self.assertEqual(
+            [item["kind"] for item in result["changes"]],
+            ["manual_column_addition", "manual_column_addition"],
+        )
+        self.assertNotIn("ADD COLUMN", result["migration_sql"])
+
     def test_missing_create_table_definition_is_not_guessed(self):
         result = build_schema_comparison(
             "src", "dst",
