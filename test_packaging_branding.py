@@ -160,8 +160,11 @@ class PackagingBrandingTests(unittest.TestCase):
     def test_first_run_keeps_sql_workspace_hidden_until_database_connection_succeeds(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
         flow_start = desktop.index("    def _handle_startup_connection_failure(self):")
-        flow_end = desktop.index("    def connect(self,", flow_start)
-        connect_flow = desktop[flow_start:flow_end]
+        flow_end = desktop.index("    def startup_authenticate(self):", flow_start)
+        failure_flow = desktop[flow_start:flow_end]
+        connect_start = desktop.index("    def connect_dialog(", flow_end)
+        connect_end = desktop.index("    def connect(self,", connect_start)
+        connect_flow = desktop[connect_start:connect_end]
         poll_start = desktop.index("    def _poll_worker_events(self):")
         connect_state = desktop.index('                elif kind == "connection_state":', poll_start)
         poll_end = desktop.index("    # ------------------------------------------------------------ connection --", connect_state)
@@ -172,9 +175,9 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("self.root.deiconify()", poll)
         self.assertIn("self._pending_startup_connect_error = message", poll)
         self.assertIn("self.root.after_idle(self._handle_startup_connection_failure)", poll)
-        self.assertIn("self.connect_dialog(defaults_override=defaults)", connect_flow)
+        self.assertIn("self.connect_dialog(defaults_override=defaults)", failure_flow)
         self.assertIn("self._startup_reveal_pending = True", connect_flow)
-        self.assertNotIn("self.root.deiconify()", connect_flow)
+        self.assertNotIn("self.root.deiconify()", failure_flow + connect_flow)
         self.assertIn("if initial_page or shell_was_hidden:", connect_flow)
         self.assertIn("require_master_password=initial_page", connect_flow)
 
@@ -195,7 +198,11 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertNotIn("self.connect(**dialog.result)", startup)
         self.assertIn("Unlocked. Use File", startup)
         self.assertNotIn("MySQL connection", unlock_dialog)
-        self.assertNotIn("MySQL account password", unlock_dialog)
+        self.assertEqual(unlock_dialog.count("ttk.Entry("), 1)
+        self.assertNotIn('"host"', unlock_dialog)
+        self.assertNotIn('"user"', unlock_dialog)
+        self.assertNotIn('"database"', unlock_dialog)
+        self.assertNotIn("self.FIELDS", unlock_dialog)
         self.assertIn("verify_password(candidate, self.password_record)", unlock_dialog)
         self.assertIn("backup_password_record(MASTER_PASSWORD_PATH)", unlock_dialog)
         self.assertIn("root.after_idle(app.startup_authenticate)", main)
