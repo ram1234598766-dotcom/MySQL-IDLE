@@ -1,0 +1,103 @@
+"""Regression tests for recoverable Tk startup callback failures."""
+
+import unittest
+from unittest.mock import patch
+
+import mysql_idle
+
+
+class _FakeRoot:
+    def __init__(self):
+        self.callbacks = []
+        self.visible = False
+        self.lifted = False
+        self.destroyed = False
+
+    def after_idle(self, callback):
+        self.callbacks.append(callback)
+
+    def deiconify(self):
+        self.visible = True
+
+    def lift(self):
+        self.lifted = True
+
+    def destroy(self):
+        self.destroyed = True
+
+
+class _FakeValue:
+    def __init__(self):
+        self.value = ""
+
+    def set(self, value):
+        self.value = value
+
+
+class _FakeApp:
+    def __init__(self, results, *, authenticated=False):
+        self.results = list(results)
+        self.master_authenticated = authenticated
+        self.hint_var = _FakeValue()
+        self.status_updates = 0
+        self.closed = False
+
+    def startup_authenticate(self):
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def update_status(self):
+        self.status_updates += 1
+
+    def on_close(self):
+        self.closed = True
+
+
+class StartupCallbackRecoveryTests(unittest.TestCase):
+    def test_unverified_startup_error_offers_retry_without_closing(self):
+        root = _FakeRoot()
+        app = _FakeApp([RuntimeError("dialog creation failed"), True])
+
+        with patch.object(mysql_idle.messagebox, "askretrycancel", return_value=True) as prompt:
+            result = mysql_idle._run_startup_authentication(app, root)
+
+        self.assertFalse(result)
+        prompt.assert_called_once()
+        self.assertEqual(len(root.callbacks), 1)
+        self.assertFalse(app.closed)
+
+        self.assertTrue(root.callbacks.pop(0)())
+        self.assertFalse(app.closed)
+        self.assertFalse(root.visible)
+
+    def test_authenticated_startup_error_recovers_to_workspace(self):
+        root = _FakeRoot()
+        app = _FakeApp([RuntimeError("credential reconnect failed")], authenticated=True)
+
+        with patch.object(mysql_idle.messagebox, "showerror") as prompt:
+            result = mysql_idle._run_startup_authentication(app, root)
+
+        self.assertFalse(result)
+        self.assertTrue(root.visible)
+        self.assertTrue(root.lifted)
+        self.assertIn("recovery mode", app.hint_var.value)
+        self.assertEqual(app.status_updates, 1)
+        self.assertFalse(app.closed)
+        prompt.assert_called_once()
+
+    def test_unverified_startup_error_exits_cleanly_when_retry_is_declined(self):
+        root = _FakeRoot()
+        app = _FakeApp([RuntimeError("unlock window failed")])
+
+        with patch.object(mysql_idle.messagebox, "askretrycancel", return_value=False):
+            result = mysql_idle._run_startup_authentication(app, root)
+
+        self.assertFalse(result)
+        self.assertTrue(app.closed)
+        self.assertFalse(root.visible)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
