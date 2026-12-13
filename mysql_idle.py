@@ -1524,14 +1524,15 @@ class ConnectDialog(tk.Toplevel):
             "Reset MySQL IDLE master password?",
             "This resets only the local MySQL IDLE app lock. It does NOT change, "
             "read, or reset any MySQL account password or database.\n\n"
-            "The current salted verifier will be preserved as a timestamped backup. "
-            "After reset, close and reopen MySQL IDLE to create a new master password.\n\n"
+            "The current salted verifier and encrypted MySQL credential vault will be preserved as timestamped backups. "
+            "The old vault is encrypted with the old master password, so you must enter the MySQL account password again "
+            "after creating a new master password.\n\n"
             "Anyone with access to this Windows account can perform this local reset. Continue?",
             icon="warning", parent=self,
         ):
             return
         try:
-            backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
+            credential_backup = backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
             backup = backup_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
             logging.exception("Could not back up the master-password verifier")
@@ -1541,11 +1542,15 @@ class ConnectDialog(tk.Toplevel):
                 parent=self,
             )
             return
-        logging.warning("Local master-password reset requested; previous verifier backed up to %s", backup)
+        logging.warning(
+            "Local master-password reset requested; verifier backup=%s, encrypted MySQL credential backup=%s",
+            backup, credential_backup,
+        )
         messagebox.showinfo(
             "Local access reset",
-            "The previous verifier was safely backed up. Restart MySQL IDLE and create "
-            "a new master password. Your MySQL account and databases are unchanged.",
+            "The previous verifier and encrypted credential vault were safely backed up. Restart MySQL IDLE and create "
+            "a new master password, then enter your MySQL account password again to create a new vault. "
+            "Your MySQL account and databases are unchanged.",
             parent=self,
         )
         self.destroy()
@@ -1688,7 +1693,7 @@ class ConnectDialog(tk.Toplevel):
 
 
 class MasterPasswordDialog(tk.Toplevel):
-    """Dedicated returning-user unlock dialog; never requests database credentials."""
+    """Unlock the desktop; collect a one-time MySQL password only when no vault exists."""
 
     def __init__(self, parent, password_record, *, require_mysql_password=False):
         super().__init__(parent, bg="white", padx=16, pady=14)
@@ -1845,14 +1850,15 @@ class MasterPasswordDialog(tk.Toplevel):
             "Reset MySQL IDLE master password?",
             "This resets only the local MySQL IDLE app lock. It does NOT change, read, "
             "or reset any MySQL account password or database.\n\n"
-            "The current salted verifier will be preserved as a timestamped backup. "
-            "After reset, close and reopen MySQL IDLE to create a new master password.\n\n"
+            "The current salted verifier and encrypted MySQL credential vault will be preserved as timestamped backups. "
+            "The old vault is encrypted with the old master password, so you must enter the MySQL account password again "
+            "after creating a new master password.\n\n"
             "Anyone with access to this Windows account can perform this local reset. Continue?",
             icon="warning", parent=self,
         ):
             return
         try:
-            backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
+            credential_backup = backup_encrypted_mysql_credentials(MYSQL_CREDENTIALS_PATH)
             backup = backup_password_record(MASTER_PASSWORD_PATH)
         except (OSError, ValueError) as exc:
             logging.exception("Could not back up the master-password verifier")
@@ -1863,13 +1869,14 @@ class MasterPasswordDialog(tk.Toplevel):
             )
             return
         logging.warning(
-            "Local master-password reset requested; previous verifier backed up to %s",
-            backup,
+            "Local master-password reset requested; verifier backup=%s, encrypted MySQL credential backup=%s",
+            backup, credential_backup,
         )
         messagebox.showinfo(
             "Local access reset",
-            "The previous verifier was safely backed up. Restart MySQL IDLE and create "
-            "a new master password. Your MySQL account and databases are unchanged.",
+            "The previous verifier and encrypted credential vault were safely backed up. Restart MySQL IDLE and create "
+            "a new master password, then enter your MySQL account password again to create a new vault. "
+            "Your MySQL account and databases are unchanged.",
             parent=self,
         )
         self.destroy()
