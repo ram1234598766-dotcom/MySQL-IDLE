@@ -202,14 +202,15 @@ class PackagingBrandingTests(unittest.TestCase):
         main = desktop[desktop.index("def main():"):]
 
         self.assertIn("load_password_record(MASTER_PASSWORD_PATH)", startup)
-        self.assertIn("MasterPasswordDialog(self.root, password_record)", startup)
+        self.assertIn("MasterPasswordDialog(", startup)
+        self.assertIn("require_mysql_password=not MYSQL_CREDENTIALS_PATH.is_file()", startup)
         self.assertIn("load_encrypted_mysql_credentials(", startup)
         self.assertIn("self.connect(**credentials)", startup)
         self.assertIn("create_mysql_credentials_key(master_password)", startup)
         self.assertIn("self.startup_connect_pending = False", startup)
-        self.assertIn("One-time setup", startup)
-        self.assertNotIn("MySQL connection", unlock_dialog)
-        self.assertEqual(unlock_dialog.count("ttk.Entry("), 1)
+        self.assertIn("self.mysql_password_required", unlock_dialog)
+        self.assertIn('text="MySQL account password"', unlock_dialog)
+        self.assertIn("self.mysql_password = (", unlock_dialog)
         self.assertNotIn('"host"', unlock_dialog)
         self.assertNotIn('"user"', unlock_dialog)
         self.assertNotIn('"database"', unlock_dialog)
@@ -220,6 +221,24 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertIn("self.master_password = candidate", unlock_dialog)
         self.assertIn("root.after_idle(app.startup_authenticate)", main)
         self.assertNotIn("root.after_idle(app.connect_dialog)", main)
+
+    def test_credential_vault_is_persisted_only_after_successful_mysql_login(self):
+        desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
+        worker_start = desktop.index("    def _connect(self, params):")
+        worker_end = desktop.index("    def _close_connection(", worker_start)
+        worker_connect = desktop[worker_start:worker_end]
+        poll_start = desktop.index("    def _poll_worker_events(self):")
+        poll_end = desktop.index("    # ------------------------------------------------------------ connection --", poll_start)
+        poll = desktop[poll_start:poll_end]
+
+        self.assertIn('self.emit("connect_success")', worker_connect)
+        self.assertIn('self.emit("connect_failed")', worker_connect)
+        self.assertIn('elif kind == "connect_success":', poll)
+        self.assertIn('elif kind == "connect_failed":', poll)
+        self.assertIn("save_encrypted_mysql_credentials(", poll)
+        state_start = poll.index('elif kind == "connection_state":')
+        state_end = poll.index('elif kind == "task_done":', state_start)
+        self.assertNotIn("save_encrypted_mysql_credentials(", poll[state_start:state_end])
 
     def test_windows_startup_requires_master_password_and_android_uses_same_verifier(self):
         desktop = (ROOT / "mysql_idle.py").read_text(encoding="utf-8")
