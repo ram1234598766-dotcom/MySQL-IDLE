@@ -1438,7 +1438,7 @@ class DatabaseWorker(threading.Thread):
             tables = [str(row[0]) for row in table_rows]
             cur.execute(
                 "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, "
-                "EXTRA, CHARACTER_SET_NAME, COLLATION_NAME, GENERATION_EXPRESSION, COLUMN_COMMENT "
+                "EXTRA, COLUMN_KEY, CHARACTER_SET_NAME, COLLATION_NAME, GENERATION_EXPRESSION, COLUMN_COMMENT "
                 "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s "
                 "ORDER BY TABLE_NAME, ORDINAL_POSITION LIMIT %s",
                 (database, MAX_COMPARE_COLUMNS + 1),
@@ -1457,10 +1457,11 @@ class DatabaseWorker(threading.Thread):
                 "nullable": str(row[3] or ""),
                 "default": row[4],
                 "extra": str(row[5] or ""),
-                "character_set": row[6],
-                "collation": row[7],
-                "generation_expression": row[8],
-                "comment": row[9],
+                "key": str(row[6] or ""),
+                "character_set": row[7],
+                "collation": row[8],
+                "generation_expression": row[9],
+                "comment": row[10],
             })
         return {"tables": tables, "columns": columns, "database_sql": database_sql}
 
