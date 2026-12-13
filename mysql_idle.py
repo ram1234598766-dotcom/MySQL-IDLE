@@ -1425,6 +1425,14 @@ class DatabaseWorker(threading.Thread):
         database_sql = quote_schema_identifier(str(database or ""))
         with self.conn.cursor() as cur:
             cur.execute(
+                "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
+                (database,),
+            )
+            if not cur.fetchone():
+                raise SchemaComparisonError(
+                    f"Database {database!r} does not exist or is not visible to this MySQL account."
+                )
+            cur.execute(
                 "SELECT TABLE_NAME FROM information_schema.TABLES "
                 "WHERE TABLE_SCHEMA=%s AND TABLE_TYPE='BASE TABLE' "
                 "ORDER BY TABLE_NAME LIMIT %s",
