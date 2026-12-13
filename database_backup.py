@@ -47,8 +47,8 @@ def _write_insert(write, database, table, columns, escaped_rows):
     if not escaped_rows:
         return
     column_list = ", ".join(quote_identifier(column) for column in columns)
-    prefix = f"INSERT INTO {quote_identifier(database)}.{quote_identifier(table)} ({column_list}) VALUES\\n"
-    write(prefix + ",\\n".join(escaped_rows) + ";\\n")
+    prefix = f"INSERT INTO {quote_identifier(database)}.{quote_identifier(table)} ({column_list}) VALUES\n"
+    write(prefix + ",\n".join(escaped_rows) + ";\n")
 
 
 def write_database_backup(connection, database: str, destination, *,
@@ -211,6 +211,8 @@ def write_database_backup(connection, database: str, destination, *,
                                 len(pending) >= BACKUP_FETCH_ROWS
                                 or pending_bytes + size > MAX_INSERT_BATCH_BYTES
                             ):
+                                row_count += len(pending)
+                        row_count += len(pending)
                                 _write_insert(write, database, table, columns, pending)
                                 pending = []
                                 pending_bytes = 0
