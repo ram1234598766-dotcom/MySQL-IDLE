@@ -61,6 +61,18 @@ class SchemaComparisonTests(unittest.TestCase):
         self.assertIn("DEFAULT CURRENT_TIMESTAMP", definition)
         self.assertIn("COMMENT 'created'", definition)
 
+    def test_backslash_default_requires_manual_review_and_timestamp_update_precision_is_supported(self):
+        with self.assertRaises(SchemaComparisonError):
+            render_add_column_definition(col(
+                "path", "varchar(120)", "YES", r"C:\\temp\\file"
+            ))
+        definition = render_add_column_definition(col(
+            "changed_at", "timestamp", "YES", "CURRENT_TIMESTAMP()",
+            "on update CURRENT_TIMESTAMP()",
+        ))
+        self.assertIn("DEFAULT CURRENT_TIMESTAMP()", definition)
+        self.assertIn("ON UPDATE CURRENT_TIMESTAMP()", definition)
+
     def test_unsupported_generated_default_requires_manual_review(self):
         with self.assertRaises(SchemaComparisonError):
             render_add_column_definition(col(
