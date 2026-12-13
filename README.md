@@ -508,7 +508,7 @@ MySQL-IDLE/
 
 ## Known limitations
 
-- Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
+- The desktop result grid is a read-only preview capped at 5,000 rows. Use its client-side filter to narrow the loaded preview and click column headings to sort; filtering does not issue additional SQL or change database records. If the result exceeds the cap, export the full streamed result from the shell rather than treating the preview as complete.\n- Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
 - Estimated row counts and optimizer access paths are estimates, not measured execution timings or guaranteed performance outcomes. Review plans against representative data before changing indexes.
 
 - The logical backup is a plain-text export, not an encrypted or point-in-time database snapshot. For the most consistent export, run it while writes to the database are paused. It includes base-table definitions/data and views, but not triggers, stored routines, scheduled events, users, or grants.
