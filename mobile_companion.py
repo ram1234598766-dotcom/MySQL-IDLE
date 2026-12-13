@@ -115,7 +115,15 @@ textarea{min-height:220px;line-height:1.65}
 <main class="wrap">
 <section id="pairPanel" class="panel"><h2>Unlock and pair with desktop</h2><p class="muted">Enter the same MySQL IDLE master password you set on Windows and the temporary code shown in Tools → Android / Mobile Companion. The Windows desktop rejects a wrong password. Compare the SHA-256 certificate fingerprint before connecting and keep both devices on the same trusted private network.</p><div class="field"><label for="masterPassword">MySQL IDLE master password</label><div class="secret-control"><input id="masterPassword" type="password" autocomplete="current-password" aria-describedby="masterPasswordHint"><button id="masterPasswordToggle" type="button" aria-label="Show master password" aria-pressed="false">Show</button></div><span id="masterPasswordHint" class="hint">This must match the password configured on the Windows desktop. It is checked over HTTPS and is not saved on Android.</span></div><div class="field" style="margin-top:12px"><label for="pairCode">Temporary pairing code</label><input id="pairCode" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="10-digit code from desktop"></div><div class="actions"><button class="primary" id="pairBtn">Unlock and pair</button></div><div id="pairStatus" class="status" style="margin-top:12px">Both the master password and pairing code are required.</div></section>
 <section id="connectionPanel" class="panel connection hidden"><div class="rowhead"><h2>MySQL connection</h2><button id="disconnectBtn" class="danger">Disconnect</button></div><div class="grid"><div class="field"><label for="host">Host (as seen by desktop)</label><input id="host" value="localhost" autocomplete="off"></div><div class="field"><label for="port">Port</label><input id="port" value="3306" inputmode="numeric"></div><div class="field"><label for="user">Username</label><input id="user" autocomplete="username"></div><div class="field"><label for="password">Password (not saved)</label><div class="secret-control"><input id="password" type="password" autocomplete="current-password" aria-describedby="passwordHint"><button id="passwordToggle" type="button" aria-label="Show password" aria-pressed="false">Show</button></div><span id="passwordHint" class="hint">Hidden by default and cleared after a successful connection.</span></div><div class="field wide"><label><input id="tlsVerify" type="checkbox" checked style="width:auto;margin-right:8px"> Require verified TLS to MySQL (recommended)</label><span class="hint">The MySQL server must present a certificate trusted by the desktop system or the CA file below.</span></div><div class="field wide"><label for="tlsCa">MySQL CA certificate path on desktop (optional)</label><input id="tlsCa" autocomplete="off" spellcheck="false" placeholder="C:\\certs\\mysql-ca.pem"><span class="hint">This path is read on the desktop computer, not on the phone.</span></div><div class="field wide"><label for="database">Database (optional)</label><input id="database" autocomplete="off"></div><div class="field wide"><label><input id="autocommit" type="checkbox" checked style="width:auto;margin-right:8px"> Auto-commit each statement</label></div></div><div class="actions"><button class="primary" id="connectBtn">Connect to MySQL</button></div><div class="hint">The desktop computer connects to MySQL. For a local database on that computer, use localhost.</div><div id="dbStatus" class="status" style="margin-top:10px">Not connected</div></section>
-<section id="editorPanel" class="panel editor hidden"><div class="rowhead"><h2>SQL editor</h2><span class="hint">Ctrl/⌘ + Enter to run</span></div><textarea id="sql" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="SQL editor" placeholder="SELECT VERSION();"></textarea><div class="editor-toolbar"><span id="editorMeta">0 lines · 0 characters</span><div class="actions" style="margin-top:0"><button id="openSqlFileBtn" type="button">Open SQL file</button><button id="copySqlBtn" type="button" disabled>Copy SQL</button></div></div><input id="sqlFileInput" type="file" accept=".sql,.txt,text/plain" hidden aria-label="Choose SQL script file"><div class="actions"><button id="runBtn" class="primary" disabled>Run SQL</button><button id="formatBtn" disabled>Format SQL</button><button id="explainBtn" disabled>Explain plan</button><button id="schemaBtn" disabled>Schema Explorer</button><button id="clearBtn">Clear</button><button id="historyBackBtn" disabled>Previous</button><button id="historyForwardBtn" disabled>Next</button><span id="historyCount" class="hint">0/50 queries in memory</span><button id="commitBtn" disabled>Commit</button><button id="rollbackBtn" disabled>Rollback</button></div><div class="actions"><select id="templateSelect" aria-label="SQL template"><option value="">Quick SQL template…</option><option value="SELECT VERSION();">Server version</option><option value="SELECT DATABASE();">Current database</option><option value="SHOW DATABASES;">List databases</option><option value="SHOW TABLES;">List tables</option><option value="SELECT NOW();">Current server time</option><option value="SELECT * FROM your_table LIMIT 100;">Preview 100 rows</option><option value="SELECT COUNT(*) AS total_rows FROM your_table;">Count rows</option><option value="SELECT * FROM your_table WHERE id = 1;">Filter by ID</option><option value="SELECT a.*, b.* FROM table_a a LEFT JOIN table_b b ON b.id = a.id LIMIT 100;">LEFT JOIN</option><option value="CREATE TABLE example (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);">Create table</option><option value="INSERT INTO your_table (column_name) VALUES ('value');">Insert row</option></select><button id="insertTemplateBtn">Insert template</button></div><div id="queryStatus" class="status" style="margin-top:12px">Ready.</div></section>
+<section id="editorPanel" class="panel editor hidden"><div class="rowhead"><h2>SQL editor</h2><span class="hint">Ctrl/⌘ + Enter to run</span></div><textarea id="sql" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="SQL editor" placeholder="SELECT VERSION();"></textarea><div class="editor-toolbar"><span id="editorMeta">0 lines · 0 characters</span><div class="actions" style="margin-top:0"><button id="openSqlFileBtn" type="button">Open SQL file</button><button id="copySqlBtn" type="button" disabled>Copy SQL</button></div></div><input id="sqlFileInput" type="file" accept=".sql,.txt,text/plain" hidden aria-label="Choose SQL script file"><div class="actions"><button id="runBtn" class="primary" disabled>Run SQL</button><button id="formatBtn" disabled>Format SQL</button><button id="explainBtn" disabled>Explain plan</button><button id="schemaBtn" disabled>Schema Explorer</button><button id="clearBtn">Clear</button><button id="historyBackBtn" disabled>Previous</button><button id="historyForwardBtn" disabled>Next</button><span id="historyCount" class="hint">0/50 queries in memory</span><button id="commitBtn" disabled>Commit</button><button id="rollbackBtn" disabled>Rollback</button></div><div class="actions"><select id="templateSelect" aria-label="SQL template"><option value="">Quick SQL template…</option><option value="SELECT VERSION();">Server version</option><option value="SELECT DATABASE();">Current database</option><option value="SHOW DATABASES;">List databases</option><option value="SHOW TABLES;">List tables</option><option value="SELECT NOW();">Current server time</option><option value="SELECT * FROM your_table LIMIT 100;">Preview 100 rows</option><option value="SELECT COUNT(*) AS total_rows FROM your_table;">Count rows</option><option value="SELECT * FROM your_table WHERE id = 1;">Filter by ID</option><option value="SELECT a.*, b.* FROM table_a a LEFT JOIN table_b b ON b.id = a.id LIMIT 100;">LEFT JOIN</option><option value="CREATE TABLE example (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);">Create table</option><option value="INSERT INTO your_table (column_name) VALUES ('value');">Insert row</option></select><button id="insertTemplateBtn">Insert template</button></div>
+<div class="snippet-panel" style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px">
+  <div class="rowhead"><h3 style="font-size:14px;margin:0">Saved SQL snippets</h3><span class="hint">Up to 25</span></div>
+  <div class="field" style="margin-top:9px"><label for="snippetName">Snippet name</label><input id="snippetName" maxlength="48" autocomplete="off" placeholder="e.g. Daily sales summary"></div>
+  <div class="field" style="margin-top:8px"><label for="savedSnippetSelect">Saved on this device</label><select id="savedSnippetSelect" aria-label="Saved SQL snippets"></select></div>
+  <div class="actions"><button id="saveSnippetBtn" type="button">Save snippet</button><button id="loadSnippetBtn" type="button" disabled>Load into editor</button><button id="deleteSnippetBtn" type="button" disabled>Delete</button></div>
+  <div id="snippetStatus" class="hint" role="status" aria-live="polite" style="margin-top:6px">Saved locally only. Snippets are plain text; do not include passwords, tokens or secrets.</div>
+</div>
+<div id="queryStatus" class="status" style="margin-top:12px">Ready.</div></section>
 <section id="schemaPanel" class="panel hidden"><div class="rowhead"><h2>Schema Explorer</h2><button id="schemaRefreshBtn">Refresh</button></div><div id="schemaStatus" class="status" style="margin-top:8px">Choose a table to inspect its columns and indexes.</div><div class="field" style="margin-top:10px"><label for="schemaTableSelect">Tables in current database</label><select id="schemaTableSelect"></select></div><div id="schemaColumns" class="table-wrap"><div class="muted" style="padding:12px">No table selected.</div></div><h3 style="font-size:14px;margin:12px 0 6px">Indexes</h3><div id="schemaIndexes" class="table-wrap"><div class="muted" style="padding:12px">No indexes loaded.</div></div></section>
 <section id="resultPanel" class="panel result hidden"><div class="rowhead"><h2>Query results</h2><div class="actions" style="margin-top:0"><button id="copyResultsBtn" disabled>Copy preview</button><button id="exportBtn" disabled>Export full CSV</button></div></div><div id="metrics" class="metrics"></div><div class="result-tools"><input id="resultFilter" type="search" placeholder="Filter visible result rows…" aria-label="Filter query result preview" disabled><span id="resultFilterCount" class="hint">Preview only</span></div><div id="resultTable" class="table-wrap" role="region" aria-label="Query results" tabindex="0"><div class="muted" style="padding:12px">Run a query to see results. Tap any preview cell to copy its value.</div></div></section>
 </main><footer>HTTPS is certificate-pinned between the app and desktop. Use a trusted private network; never expose this service to the public internet.</footer>
@@ -123,12 +131,94 @@ textarea{min-height:220px;line-height:1.65}
 (()=>{'use strict';
 const $=id=>document.getElementById(id);let sessionToken='';sessionStorage.removeItem('mysqlIdleMobileSession');let lastResult=false;let connected=false;let queryRunning=false;const queryHistory=[];let historyIndex=0;let historyDraft='';let schemaCache=null;let resultColumns=[];let resultRows=[];
 function status(id,msg,kind=''){const el=$(id);el.textContent=msg;el.className='status'+(kind?' '+kind:'');}
+const MAX_SAVED_SQL_SNIPPETS=25,MAX_SQL_SNIPPET_CHARS=50000,MAX_SQL_SNIPPET_NAME=48;
+function readSavedSqlSnippets(){
+ try{
+  const raw=localStorage.getItem('mysqlIdleSavedSqlSnippets');
+  if(!raw)return [];
+  const parsed=JSON.parse(raw);
+  if(!Array.isArray(parsed))return [];
+  const clean=[],seen=new Set();
+  for(const item of parsed){
+   if(!item||typeof item.name!=='string'||typeof item.sql!=='string')continue;
+   const name=item.name.trim(),key=name.toLocaleLowerCase();
+   if(!name||name.length>MAX_SQL_SNIPPET_NAME||!item.sql.trim()||item.sql.length>MAX_SQL_SNIPPET_CHARS||seen.has(key))continue;
+   seen.add(key);clean.push({name,sql:item.sql});
+   if(clean.length>=MAX_SAVED_SQL_SNIPPETS)break;
+  }
+  return clean;
+ }catch{return []}
+}
+let savedSqlSnippets=readSavedSqlSnippets();
+function snippetStatus(message,error=false){
+ const el=$('snippetStatus');el.textContent=message;el.style.color=error?'var(--bad)':'var(--muted)';
+}
+function updateSnippetActions(){
+ const selected=$('savedSnippetSelect').value;
+ const exists=savedSqlSnippets.some(item=>item.name===selected);
+ $('loadSnippetBtn').disabled=!exists||queryRunning;
+ $('deleteSnippetBtn').disabled=!exists||queryRunning;
+ $('saveSnippetBtn').disabled=queryRunning;
+}
+function renderSavedSqlSnippets(selectedName=''){
+ const select=$('savedSnippetSelect');select.replaceChildren();
+ const placeholder=document.createElement('option');placeholder.value='';
+ placeholder.textContent=savedSqlSnippets.length?'Choose a saved snippet…':'No saved snippets yet';
+ select.append(placeholder);
+ savedSqlSnippets.forEach(item=>{
+  const option=document.createElement('option');option.value=item.name;option.textContent=item.name;select.append(option);
+ });
+ if(selectedName&&savedSqlSnippets.some(item=>item.name===selectedName))select.value=selectedName;
+ updateSnippetActions();
+}
+function persistSavedSqlSnippets(next){
+ try{localStorage.setItem('mysqlIdleSavedSqlSnippets',JSON.stringify(next));savedSqlSnippets=next;return true}
+ catch{snippetStatus('Could not save snippets to this device. Check available app storage.',true);return false}
+}
+function saveCurrentSnippet(){
+ const name=$('snippetName').value.trim(),sql=$('sql').value;
+ if(!name){snippetStatus('Enter a name for this snippet.',true);$('snippetName').focus();return}
+ if(name.length>MAX_SQL_SNIPPET_NAME){snippetStatus('Snippet names are limited to 48 characters.',true);return}
+ if(!sql.trim()){snippetStatus('Enter SQL before saving a snippet.',true);$('sql').focus();return}
+ if(sql.length>MAX_SQL_SNIPPET_CHARS){snippetStatus('Snippets are limited to 50,000 characters.',true);return}
+ const index=savedSqlSnippets.findIndex(item=>item.name.toLocaleLowerCase()===name.toLocaleLowerCase());
+ if(index>=0&&!confirm('A snippet with this name already exists. Replace it?'))return;
+ if(index<0&&savedSqlSnippets.length>=MAX_SAVED_SQL_SNIPPETS){snippetStatus('The 25-snippet limit is reached. Delete one before saving another.',true);return}
+ const next=savedSqlSnippets.slice(),saved={name,sql};
+ if(index>=0)next[index]=saved;else next.push(saved);
+ if(!persistSavedSqlSnippets(next))return;
+ renderSavedSqlSnippets(name);snippetStatus('Snippet saved locally. It has not been sent to the desktop or executed.');
+}
+function loadSelectedSnippet(){
+ const item=savedSqlSnippets.find(entry=>entry.name===$('savedSnippetSelect').value);
+ if(!item){snippetStatus('Choose a saved snippet first.',true);return}
+ if($('sql').value.trim()&&$('sql').value!==item.sql&&!confirm('Replace the current SQL editor contents with this snippet?'))return;
+ $('sql').value=item.sql;$('snippetName').value=item.name;updateEditorMeta();$('sql').focus();
+ snippetStatus('Snippet loaded into the editor. Review it before running; it was not executed.');
+}
+function deleteSelectedSnippet(){
+ const name=$('savedSnippetSelect').value;
+ if(!savedSqlSnippets.some(item=>item.name===name)){snippetStatus('Choose a saved snippet first.',true);return}
+ if(!confirm('Delete the saved snippet "'+name+'"?'))return;
+ const next=savedSqlSnippets.filter(item=>item.name!==name);
+ if(!persistSavedSqlSnippets(next))return;
+ $('snippetName').value='';renderSavedSqlSnippets();snippetStatus('Saved snippet deleted from this device.');
+}
 function applyTheme(theme){const value=theme==='light'?'light':'dark';document.documentElement.dataset.theme=value;$('themeToggle').textContent=value==='dark'?'Light theme':'Dark theme';$('themeToggle').setAttribute('aria-label',value==='dark'?'Switch to light theme':'Switch to dark theme');document.querySelector('meta[name="theme-color"]')?.setAttribute('content',value==='dark'?'#101827':'#eef3f9');}
 function copyText(value,successMessage){const text=String(value??'');const fallback=()=>{const helper=document.createElement('textarea');helper.value=text;helper.setAttribute('readonly','');helper.style.position='fixed';helper.style.opacity='0';document.body.append(helper);helper.select();const copied=document.execCommand('copy');helper.remove();if(!copied)throw new Error('Clipboard access is unavailable on this device.');};return (async()=>{try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else fallback();status('queryStatus',successMessage||'Copied to clipboard.','good');}catch(e){try{fallback();status('queryStatus',successMessage||'Copied to clipboard.','good');}catch{status('queryStatus',e.message||'Could not copy to clipboard.','bad');}}})();}
 function updateEditorMeta(){const value=$('sql').value;const lines=value.length?value.split(/\r\n|\r|\n/).length:0;$('editorMeta').textContent=lines+' line'+(lines===1?'':'s')+' · '+value.length+' characters';$('copySqlBtn').disabled=!sessionToken||!value.trim()||queryRunning;}
 function updateActionStates(){$('runBtn').disabled=!connected||queryRunning;$('formatBtn').disabled=!sessionToken||queryRunning;$('explainBtn').disabled=!connected||queryRunning;$('schemaBtn').disabled=!connected||queryRunning;$('schemaRefreshBtn').disabled=!connected||queryRunning;$('commitBtn').disabled=!connected||queryRunning;$('rollbackBtn').disabled=!connected||queryRunning;$('connectBtn').disabled=queryRunning;$('exportBtn').disabled=!lastResult||queryRunning;$('copyResultsBtn').disabled=!lastResult||queryRunning||!resultRows.length;$('resultFilter').disabled=!lastResult||queryRunning;updateEditorMeta();}
 $('themeToggle').onclick=()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(next);try{localStorage.setItem('mysqlIdleMobileTheme',next)}catch{}};
 try{applyTheme(localStorage.getItem('mysqlIdleMobileTheme')||'dark')}catch{applyTheme('dark')}
+$('saveSnippetBtn').onclick=saveCurrentSnippet;
+$('loadSnippetBtn').onclick=loadSelectedSnippet;
+$('deleteSnippetBtn').onclick=deleteSelectedSnippet;
+$('savedSnippetSelect').addEventListener('change',()=>{
+ const name=$('savedSnippetSelect').value;
+ if(name)$('snippetName').value=name;
+ updateSnippetActions();
+});
+renderSavedSqlSnippets();
 $('sql').addEventListener('input',updateEditorMeta);
 $('copySqlBtn').onclick=()=>copyText($('sql').value,'SQL copied to clipboard.');
 $('openSqlFileBtn').onclick=()=>$('sqlFileInput').click();
