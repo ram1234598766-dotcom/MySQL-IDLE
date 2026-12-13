@@ -51,7 +51,7 @@ This release adds desktop logical database backup export, read-only schema compa
 - Compare the active source database with another database using **Database → Compare with Another Database**. The metadata-only report identifies table and column differences plus missing, extra, or changed indexes and foreign keys. Index/constraint differences are review-only; the additive migration preview creates missing tables and adds only columns that can be represented safely.
 - The migration preview is never executed automatically and never generates `DROP` or `MODIFY COLUMN` statements. Keyed columns, unsupported generated defaults, and unsafe `NOT NULL` additions are left for manual review.
 - Run individual statements, multi-statement input, or a `.sql` script.
-- Inspect results in the shell or in a sortable result grid, and export full result sets to CSV.
+- Inspect results in a sortable, filterable result grid with configurable column visibility. Export the complete spooled result set as CSV or JSON from **File**; JSON values are strings because the result spool uses the CSV text representation.
 - Stream query results in batches to temporary CSV files so large result sets do not all need to stay in memory.
 - Keep the interface responsive while a query runs on a background worker thread.
 - Cancel the active query with `Ctrl+Break` when the connected MySQL account has permission to do so.
@@ -508,7 +508,7 @@ MySQL-IDLE/
 
 ## Known limitations
 
-- The desktop result grid is a read-only preview capped at 5,000 rows. Use its client-side filter to narrow the loaded preview and click column headings to sort; filtering does not issue additional SQL or change database records. If the result exceeds the cap, export the full streamed result from the shell rather than treating the preview as complete.\n- Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
+- The desktop result grid is a read-only preview capped at 5,000 rows. Use its client-side filter to narrow the loaded preview and click column headings to sort; filtering does not issue additional SQL or change database records. If the result exceeds the cap, export the full streamed result from the shell rather than treating the preview as complete.\n- The desktop result grid displays at most 5,000 rows, even when the underlying result is larger. Its filter and sort controls operate on that preview only; CSV and JSON exports include the complete spooled result set. JSON export preserves text content but represents each value as a string; it does not infer or reconstruct MySQL column types from the CSV spool.\n- Query-plan diagnostics require server support for `EXPLAIN FORMAT=JSON`. Some older or differently configured MySQL/MariaDB servers may reject this syntax; the regular SQL shell remains available for manual `EXPLAIN`.
 - Estimated row counts and optimizer access paths are estimates, not measured execution timings or guaranteed performance outcomes. Review plans against representative data before changing indexes.
 
 - The logical backup is a plain-text export, not an encrypted or point-in-time database snapshot. For the most consistent export, run it while writes to the database are paused. It includes base-table definitions/data and views, but not triggers, stored routines, scheduled events, users, or grants.
