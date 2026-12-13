@@ -514,60 +514,40 @@ class SplitSQLTests(unittest.TestCase):
 
 
 class ConnectionProfileTests(unittest.TestCase):
-    def test_experience_mode_switch_shows_exactly_one_toolbar_layout(self):
-        class FakeVar:
-            def __init__(self):
-                self.value = None
+    def test_legacy_developer_layout_preference_is_ignored_and_removed_on_load(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_legacy_layout_") as tmp:
+            target = Path(tmp) / "settings.json"
+            legacy = Path(tmp) / "missing-legacy.json"
+            target.write_text(
+                json.dumps({
+                    "experience_mode": "developer",
+                    "last_connection": {"host": "localhost", "user": "root"},
+                    "theme": "dark",
+                }),
+                encoding="utf-8",
+            )
+            with patch.object(mysql_idle, "CONFIG_PATH", target), patch.object(
+                mysql_idle, "LEGACY_CONFIG_PATH", legacy
+            ):
+                loaded = mysql_idle.load_config()
+            self.assertNotIn("experience_mode", loaded)
+            persisted = json.loads(target.read_text(encoding="utf-8"))
+            self.assertNotIn("experience_mode", persisted)
+            self.assertEqual(loaded["last_connection"]["host"], "localhost")
+            self.assertEqual(loaded["theme"], "dark")
 
-            def set(self, value):
-                self.value = value
-
-        class FakePanel:
-            def __init__(self):
-                self.visible = False
-
-            def pack_forget(self):
-                self.visible = False
-
-            def pack(self, **_kwargs):
-                self.visible = True
-
-        app = types.SimpleNamespace(
-            experience_mode_var=FakeVar(),
-            cfg={},
-            beginner_guide_frame=FakePanel(),
-            developer_toolbar=FakePanel(),
-        )
-        mysql_idle.MySQLIDLE.set_experience_mode(app, "developer", persist=False, announce=False)
-        self.assertFalse(app.beginner_guide_frame.visible)
-        self.assertTrue(app.developer_toolbar.visible)
-        self.assertEqual(app.experience_mode, "developer")
-        mysql_idle.MySQLIDLE.set_experience_mode(app, "beginner", persist=False, announce=False)
-        self.assertTrue(app.beginner_guide_frame.visible)
-        self.assertFalse(app.developer_toolbar.visible)
-        self.assertEqual(app.experience_mode, "beginner")
-
-    def test_experience_mode_normalizes_supported_and_unknown_values(self):
-        self.assertEqual(mysql_idle.normalize_experience_mode("beginner"), "beginner")
-        self.assertEqual(mysql_idle.normalize_experience_mode("Developer"), "developer")
-        self.assertEqual(mysql_idle.normalize_experience_mode("  DEVELOPER  "), "developer")
-        self.assertEqual(mysql_idle.normalize_experience_mode("expert"), "beginner")
-        self.assertEqual(mysql_idle.normalize_experience_mode(None), "beginner")
-
-    def test_experience_mode_is_persisted_as_a_supported_setting(self):
-        with tempfile.TemporaryDirectory(prefix="mysql_idle_experience_") as tmp:
+    def test_save_config_never_persists_the_retired_layout_preference(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_legacy_layout_save_") as tmp:
             target = Path(tmp) / "settings.json"
             with patch.object(mysql_idle, "CONFIG_PATH", target), patch.object(mysql_idle, "SAVE_HISTORY", False):
-                mysql_idle.save_config({"experience_mode": "developer"})
-                self.assertEqual(
-                    json.loads(target.read_text(encoding="utf-8"))["experience_mode"],
-                    "developer",
-                )
-                mysql_idle.save_config({"experience_mode": "unsupported"})
-                self.assertEqual(
-                    json.loads(target.read_text(encoding="utf-8"))["experience_mode"],
-                    "beginner",
-                )
+                mysql_idle.save_config({
+                    "experience_mode": "developer",
+                    "last_connection": {"host": "localhost"},
+                })
+            persisted = json.loads(target.read_text(encoding="utf-8"))
+            self.assertNotIn("experience_mode", persisted)
+            self.assertEqual(persisted["last_connection"]["host"], "localhost")
+
 
     def test_old_settings_default_to_beginner_without_changing_other_preferences(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_experience_migration_") as tmp:
@@ -581,7 +561,7 @@ class ConnectionProfileTests(unittest.TestCase):
                 mysql_idle, "LEGACY_CONFIG_PATH", legacy
             ):
                 loaded = mysql_idle.load_config()
-            self.assertEqual(loaded["experience_mode"], "beginner")
+            self.assertNotIn("experience_mode", loaded)
             self.assertEqual(loaded["last_connection"]["host"], "localhost")
 
     def test_profile_sanitizer_strips_passwords_and_rejects_invalid_ports(self):
