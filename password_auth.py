@@ -6,6 +6,7 @@ verifier is stored in the current Windows user's application-data directory.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -13,6 +14,9 @@ import os
 import secrets
 import tempfile
 from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from typing import (
     Any,
     Dict,
@@ -376,3 +380,245 @@ def save_password_record(
             pass
         raise
     return record
+
+
+# ---------------------------------------------------------------------------
+# Master-password-encrypted MySQL credential vault
+# ---------------------------------------------------------------------------
+
+CREDENTIALS_RECORD_VERSION = 1
+CREDENTIALS_KDF = "pbkdf2_sha256"
+CREDENTIALS_CIPHER = "aes_256_gcm"
+CREDENTIALS_KDF_ITERATIONS = PBKDF2_ITERATIONS
+CREDENTIALS_SALT_BYTES = 16
+CREDENTIALS_NONCE_BYTES = 12
+CREDENTIALS_KEY_BYTES = 32
+MAX_CREDENTIAL_VAULT_BYTES = 64 * 1024
+_CREDENTIALS_AAD = b"MySQL IDLE encrypted MySQL credentials v1"
+
+
+def _validate_mysql_credentials(credentials: Any) -> dict[str, Any]:
+    """Return a bounded, normalized set of connection fields for encryption."""
+    if not isinstance(credentials, dict):
+        raise ValueError("MySQL credentials must be an object.")
+
+    host = credentials.get("host", "localhost")
+    port = credentials.get("port", 3306)
+    user = credentials.get("user", "")
+    password = credentials.get("password", "")
+    database = credentials.get("database", "")
+    ssl_ca = credentials.get("ssl_ca", "")
+    tls_verify = credentials.get("tls_verify", False)
+
+    if not isinstance(host, str) or not host.strip() or len(host.strip()) > 255:
+        raise ValueError("MySQL host must contain 1 to 255 characters.")
+    if isinstance(port, bool):
+        raise ValueError("MySQL port must be an integer from 1 to 65535.")
+    try:
+        port = int(port)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("MySQL port must be an integer from 1 to 65535.") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("MySQL port must be an integer from 1 to 65535.")
+    if not isinstance(user, str) or len(user) > 128:
+        raise ValueError("MySQL username must not exceed 128 characters.")
+    if not isinstance(password, str) or len(password.encode("utf-8")) > 4096:
+        raise ValueError("MySQL account password must not exceed 4096 UTF-8 bytes.")
+    if not isinstance(database, str) or len(database) > 128:
+        raise ValueError("MySQL database name must not exceed 128 characters.")
+    if not isinstance(ssl_ca, str) or len(ssl_ca) > 2048:
+        raise ValueError("MySQL CA certificate path must not exceed 2048 characters.")
+    if type(tls_verify) is not bool:
+        raise ValueError("MySQL TLS verification setting must be a boolean.")
+
+    return {
+        "host": host.strip(),
+        "port": port,
+        "user": user.strip(),
+        "password": password,
+        "database": database.strip(),
+        "ssl_ca": ssl_ca.strip(),
+        "tls_verify": tls_verify,
+    }
+
+
+def _validate_encrypted_credentials_record(record: Any) -> dict[str, Any]:
+    """Validate bounded vault metadata before running its deliberately costly KDF."""
+    if not isinstance(record, dict):
+        raise ValueError("Encrypted MySQL credential vault is invalid.")
+    if (
+        type(record.get("version")) is not int
+        or record.get("version") != CREDENTIALS_RECORD_VERSION
+        or record.get("kdf") != CREDENTIALS_KDF
+        or record.get("cipher") != CREDENTIALS_CIPHER
+        or type(record.get("iterations")) is not int
+        or record.get("iterations") != CREDENTIALS_KDF_ITERATIONS
+    ):
+        raise ValueError("Encrypted MySQL credential vault uses an unsupported format.")
+
+    try:
+        salt = bytes.fromhex(record.get("salt", ""))
+        nonce = bytes.fromhex(record.get("nonce", ""))
+        ciphertext_text = record.get("ciphertext", "")
+        if not isinstance(ciphertext_text, str):
+            raise ValueError
+        ciphertext = base64.b64decode(ciphertext_text.encode("ascii"), validate=True)
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise ValueError("Encrypted MySQL credential vault is malformed.") from exc
+
+    if len(salt) != CREDENTIALS_SALT_BYTES or len(nonce) != CREDENTIALS_NONCE_BYTES:
+        raise ValueError("Encrypted MySQL credential vault has invalid cryptographic parameters.")
+    if not 16 <= len(ciphertext) <= 16 * 1024:
+        raise ValueError("Encrypted MySQL credential vault has an invalid payload size.")
+    return {"salt": salt, "nonce": nonce, "ciphertext": ciphertext}
+
+
+def _derive_credentials_key(master_password: str, salt: bytes) -> bytes:
+    if (
+        not isinstance(master_password, str)
+        or not MIN_PASSWORD_LENGTH <= len(master_password) <= MAX_PASSWORD_LENGTH
+    ):
+        raise ValueError("The master password is invalid for credential-vault encryption.")
+    if not isinstance(salt, bytes) or len(salt) != CREDENTIALS_SALT_BYTES:
+        raise ValueError("The credential-vault salt is invalid.")
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        master_password.encode("utf-8"),
+        salt,
+        CREDENTIALS_KDF_ITERATIONS,
+        dklen=CREDENTIALS_KEY_BYTES,
+    )
+
+
+def encrypt_mysql_credentials(
+    master_password: str, credentials: Any
+) -> tuple[dict[str, Any], bytes, bytes]:
+    """Encrypt MySQL connection credentials using a master-password-derived AES-256-GCM key.
+
+    Returns (vault_record, session_key, salt). The raw master password is not
+    included in the record. Callers may retain the derived key only in memory
+    for the authenticated session so manual connection updates do not need to
+    retain the master password.
+    """
+    normalized = _validate_mysql_credentials(credentials)
+    salt = secrets.token_bytes(CREDENTIALS_SALT_BYTES)
+    key = _derive_credentials_key(master_password, salt)
+    record = encrypt_mysql_credentials_with_key(key, salt, normalized)
+    return record, key, salt
+
+
+def encrypt_mysql_credentials_with_key(
+    key: bytes, salt: bytes, credentials: Any
+) -> dict[str, Any]:
+    """Create a fresh authenticated ciphertext with the already-unlocked session key."""
+    if not isinstance(key, bytes) or len(key) != CREDENTIALS_KEY_BYTES:
+        raise ValueError("The in-memory credential-vault key is invalid.")
+    if not isinstance(salt, bytes) or len(salt) != CREDENTIALS_SALT_BYTES:
+        raise ValueError("The credential-vault salt is invalid.")
+    normalized = _validate_mysql_credentials(credentials)
+    plaintext = json.dumps(
+        normalized, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    nonce = secrets.token_bytes(CREDENTIALS_NONCE_BYTES)
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext, _CREDENTIALS_AAD)
+    return {
+        "version": CREDENTIALS_RECORD_VERSION,
+        "kdf": CREDENTIALS_KDF,
+        "iterations": CREDENTIALS_KDF_ITERATIONS,
+        "cipher": CREDENTIALS_CIPHER,
+        "salt": salt.hex(),
+        "nonce": nonce.hex(),
+        "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+    }
+
+
+def decrypt_mysql_credentials(
+    master_password: str, record: Any
+) -> tuple[dict[str, Any], bytes, bytes]:
+    """Authenticate and decrypt a vault. Wrong passwords or tampering fail closed."""
+    metadata = _validate_encrypted_credentials_record(record)
+    key = _derive_credentials_key(master_password, metadata["salt"])
+    try:
+        plaintext = AESGCM(key).decrypt(
+            metadata["nonce"], metadata["ciphertext"], _CREDENTIALS_AAD
+        )
+    except InvalidTag as exc:
+        raise ValueError(
+            "Saved MySQL credentials could not be authenticated. The vault may be damaged "
+            "or may have been encrypted with a different master password."
+        ) from exc
+    try:
+        payload = json.loads(plaintext.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Saved MySQL credentials contain an invalid encrypted payload.") from exc
+    return _validate_mysql_credentials(payload), key, metadata["salt"]
+
+
+def save_encrypted_mysql_credentials(
+    path: str | os.PathLike[str], record: Any
+) -> None:
+    """Atomically persist a structurally valid encrypted credential-vault record."""
+    _validate_encrypted_credentials_record(record)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=target.name + ".", suffix=".tmp", dir=str(target.parent)
+    )
+    temp_path = Path(temp_name)
+    try:
+        if os.name != "nt":
+            os.chmod(temp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+            json.dump(record, stream, ensure_ascii=True, separators=(",", ":"))
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_path, target)
+        if os.name != "nt":
+            os.chmod(target, 0o600)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            temp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def load_encrypted_mysql_credentials(
+    path: str | os.PathLike[str], master_password: str
+) -> tuple[dict[str, Any], bytes, bytes] | None:
+    """Load and decrypt a vault; return None only when the file is absent."""
+    target = Path(path)
+    if not target.exists():
+        return None
+    if not target.is_file():
+        raise ValueError("Encrypted MySQL credential vault is not a regular file.")
+    try:
+        if target.stat().st_size > MAX_CREDENTIAL_VAULT_BYTES:
+            raise ValueError("Encrypted MySQL credential vault exceeds the size limit.")
+        record = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Encrypted MySQL credential vault could not be read.") from exc
+    return decrypt_mysql_credentials(master_password, record)
+
+
+def backup_encrypted_mysql_credentials(path: str | os.PathLike[str]) -> Path | None:
+    """Preserve the old encrypted vault when the user explicitly resets local access."""
+    target = Path(path)
+    if not target.exists():
+        return None
+    if not target.is_file():
+        raise ValueError("Encrypted MySQL credential vault is not a regular file.")
+    from datetime import datetime, timezone
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = target.with_name(f"{target.name}.backup-{stamp}")
+    suffix = 1
+    while backup.exists():
+        backup = target.with_name(f"{target.name}.backup-{stamp}-{suffix}")
+        suffix += 1
+    os.replace(target, backup)
+    return backup
