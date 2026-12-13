@@ -14,6 +14,139 @@ from tkinter import filedialog, messagebox, ttk
 
 from sql_formatter import format_sql
 
+SQL_KEYWORDS = frozenset("""
+    ADD ALL ALTER ANALYZE AND AS ASC BEGIN BETWEEN BY CALL CASCADE CASE CHANGE
+    CHARSET CHECK COLLATE COLUMN COMMIT CONSTRAINT CREATE CROSS CTE CURRENT_DATE
+    CURRENT_TIME CURRENT_TIMESTAMP DATABASE DATABASES DEFAULT DELETE DESC DESCRIBE
+    DISTINCT DROP ELSE END ESCAPE EXCEPT EXISTS EXPLAIN FALSE FETCH FOR FORCE FOREIGN
+    FROM FULLTEXT FUNCTION GRANT GROUP HAVING IF IGNORE IN INDEX INNER INSERT INTERSECT
+    INTO IS JOIN KEY LEFT LIKE LIMIT LOCK MATCH NATURAL NOT NULL OFFSET ON OR ORDER
+    OUTER PARTITION PREPARE PRIMARY PROCEDURE RECURSIVE REFERENCES RELEASE RENAME
+    REPLACE RESTRICT RIGHT ROLLBACK ROW SAVEPOINT SELECT SET SHOW START TABLE TABLES
+    TEMPORARY THEN TO TRANSACTION TRIGGER TRUNCATE UNION UNIQUE UNLOCK UPDATE USE USING
+    VALUES VIEW WHEN WHERE WITH WORK XOR
+""".split())
+
+SQL_TYPES = frozenset("""
+    BIGINT BINARY BIT BLOB BOOL BOOLEAN CHAR DATE DATETIME DECIMAL DOUBLE ENUM FLOAT
+    INT INTEGER JSON LONGBLOB LONGTEXT MEDIUMBLOB MEDIUMINT MEDIUMTEXT NCHAR NUMERIC
+    NVARCHAR REAL SERIAL SET SMALLINT TEXT TIME TIMESTAMP TINYBLOB TINYINT TINYTEXT
+    VARBINARY VARCHAR YEAR
+""".split())
+
+SQL_FUNCTIONS = frozenset("""
+    ABS AVG CAST CEIL CEILING COALESCE CONCAT CONCAT_WS COUNT CURDATE CURRENT_USER
+    DATE DATE_ADD DATE_FORMAT DATEDIFF DAY DEGREES FLOOR FORMAT GROUP_CONCAT IFNULL
+    JSON_ARRAY JSON_OBJECT LENGTH LOWER LTRIM MAX MIN NOW NULLIF POWER RAND ROUND
+    RTRIM SUM SUBSTRING SUBSTRING_INDEX TIME_TO_SEC TRIM UPPER UUID VERSION YEAR
+""".split())
+
+SQL_CONSTANTS = frozenset({"NULL", "TRUE", "FALSE", "UNKNOWN", "CURRENT_USER"})
+
+
+def sql_highlight_spans(source):
+    """Return non-overlapping syntax spans for MySQL SQL text."""
+    if not isinstance(source, str):
+        raise TypeError("SQL source must be text.")
+    spans = []
+    length = len(source)
+    index = 0
+
+    def identifier_start(char):
+        return char.isalpha() or char in "_$"
+
+    def identifier_part(char):
+        return char.isalnum() or char in "_$"
+
+    while index < length:
+        char = source[index]
+        if char == "#" or (
+            source.startswith("--", index)
+            and (index + 2 == length or source[index + 2].isspace())
+        ):
+            end = index
+            while end < length and source[end] not in "\r\n":
+                end += 1
+            spans.append(("comment", index, end))
+            index = end
+            continue
+        if source.startswith("/*", index):
+            close = source.find("*/", index + 2)
+            end = length if close < 0 else close + 2
+            spans.append(("comment", index, end))
+            index = end
+            continue
+        if char in ("'", '"'):
+            quote = char
+            end = index + 1
+            while end < length:
+                if source[end] == "\\":
+                    end = min(length, end + 2)
+                    continue
+                if source[end] == quote:
+                    if end + 1 < length and source[end + 1] == quote:
+                        end += 2
+                        continue
+                    end += 1
+                    break
+                end += 1
+            spans.append(("string", index, end))
+            index = end
+            continue
+        if char == chr(96):
+            end = index + 1
+            while end < length:
+                if source[end] == chr(96):
+                    if end + 1 < length and source[end + 1] == chr(96):
+                        end += 2
+                        continue
+                    end += 1
+                    break
+                end += 1
+            spans.append(("identifier", index, end))
+            index = end
+            continue
+        if char.isdigit() and (index == 0 or not identifier_part(source[index - 1])):
+            end = index + 1
+            while end < length:
+                current = source[end]
+                if current.isalnum() or current in "._":
+                    end += 1
+                    continue
+                if current in "+-" and end > index and source[end - 1] in "eE":
+                    end += 1
+                    continue
+                break
+            spans.append(("number", index, end))
+            index = end
+            continue
+        if identifier_start(char):
+            end = index + 1
+            while end < length and identifier_part(source[end]):
+                end += 1
+            token = source[index:end].upper()
+            next_index = end
+            while next_index < length and source[next_index].isspace():
+                next_index += 1
+            if token in SQL_CONSTANTS:
+                tag = "constant"
+            elif token in SQL_TYPES:
+                tag = "type"
+            elif token in SQL_FUNCTIONS and next_index < length and source[next_index] == "(":
+                tag = "function"
+            elif token in SQL_KEYWORDS:
+                tag = "keyword"
+            else:
+                tag = None
+            if tag:
+                spans.append((tag, index, end))
+            index = end
+            continue
+        index += 1
+    return spans
+
+
+
 
 MAX_SQL_BOOKMARKS = 25
 MAX_SQL_BOOKMARK_NAME = 48
