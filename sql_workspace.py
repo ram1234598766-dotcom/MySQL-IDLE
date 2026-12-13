@@ -792,14 +792,9 @@ class SQLWorkspaceWindow:
 
     def __init__(
         self, parent, config, save_config, run_sql, completion_provider=None,
-        cancel_sql=None, *, experience_mode="developer",
+        cancel_sql=None,
     ):
         self.parent = parent
-        self.experience_mode = (
-            experience_mode.strip().lower()
-            if isinstance(experience_mode, str) and experience_mode.strip().lower() in {"beginner", "developer"}
-            else "beginner"
-        )
         self.config = config
         self.save_config = save_config
         self.run_sql = run_sql
@@ -825,7 +820,7 @@ class SQLWorkspaceWindow:
         shell = ttk.Frame(self.window, padding=(10, 10, 10, 8))
         shell.pack(fill=tk.BOTH, expand=True)
 
-        if self.experience_mode == "beginner":
+
             beginner_tip = ttk.Label(
                 shell,
                 text=(
