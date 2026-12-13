@@ -94,8 +94,8 @@ class DatabaseBackupTests(unittest.TestCase):
             self.assertEqual(result["rows"], 2)
             self.assertGreater(result["bytes"], 0)
             self.assertIn(
-                "CREATE DATABASE IF NOT EXISTS `demo` DEFAULT CHARACTER SET `utf8mb4` "
-                "COLLATE `utf8mb4_0900_ai_ci`;",
+                "CREATE DATABASE IF NOT EXISTS `demo` DEFAULT CHARACTER SET utf8mb4 "
+                "COLLATE utf8mb4_0900_ai_ci;",
                 text,
             )
             self.assertIn("SET @MYSQL_IDLE_OLD_SQL_MODE=@@SESSION.SQL_MODE;", text)
