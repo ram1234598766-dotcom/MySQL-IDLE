@@ -105,16 +105,19 @@ class SQLWorkspaceWindow:
 
         toolbar = ttk.Frame(shell)
         toolbar.pack(fill=tk.X, pady=(0, 8))
-        for label, command in (
-            ("New Tab", self.new_tab),
-            ("Open SQL…", self.open_file),
-            ("Save", self.save_current),
-            ("Save As…", self.save_current_as),
-            ("Run SQL  (Ctrl+Enter)", self.run_current),
-            ("Format", self.format_current),
-            ("Close Tab", self.close_current_tab),
+        for label, command, attribute in (
+            ("New Tab", self.new_tab, None),
+            ("Open SQL…", self.open_file, None),
+            ("Save", self.save_current, "save_button"),
+            ("Save As…", self.save_current_as, "save_as_button"),
+            ("Run SQL  (Ctrl+Enter)", self.run_current, "run_button"),
+            ("Format", self.format_current, "format_button"),
+            ("Close Tab", self.close_current_tab, "close_button"),
         ):
-            ttk.Button(toolbar, text=label, command=command).pack(side=tk.LEFT, padx=(0, 6))
+            button = ttk.Button(toolbar, text=label, command=command)
+            button.pack(side=tk.LEFT, padx=(0, 6))
+            if attribute:
+                setattr(self, attribute, button)
 
         bookmark_bar = ttk.LabelFrame(shell, text="Saved SQL bookmarks", padding=(8, 6))
         bookmark_bar.pack(fill=tk.X, pady=(0, 8))
