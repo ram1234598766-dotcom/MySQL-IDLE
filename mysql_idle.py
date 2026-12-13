@@ -216,6 +216,7 @@ Keys:
   Tab             autocomplete keywords, databases, tables and columns
   Ctrl+Shift+F    format the editable SQL input
   Ctrl+Shift+E    explain the current SELECT query (estimated plan only)
+  Ctrl+Shift+N    open the multi-tab SQL workspace
   Esc             clear the current line
   Ctrl+N          connect                Ctrl+S  save shell log
   F5              run a .sql script      F6      show last result in a grid
