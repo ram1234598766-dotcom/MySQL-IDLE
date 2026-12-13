@@ -23,7 +23,9 @@ class PackagingBrandingTests(unittest.TestCase):
         self.assertNotIn("experience_m", desktop)
         self.assertNotIn("developer_toolbar", desktop)
         self.assertNotIn("Developer experience", desktop)
-        self.assertNotIn("experience_mode", desktop)
+        # Legacy configuration is actively scrubbed; no layout selector or mode branch remains.
+        self.assertIn('data.pop("experience_mode", None)', desktop)
+        self.assertIn('safe_cfg.pop("experience_mode", None)', desktop)
         self.assertNotIn("experience_mode", workspace)
         self.assertIn("Beginner tip: start with SELECT to read data.", workspace)
         self.assertIn("beginner_tip.pack(fill=tk.X, pady=(0, 8))", workspace)
