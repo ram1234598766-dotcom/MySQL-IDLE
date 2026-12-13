@@ -45,9 +45,10 @@ class SchemaComparisonTests(unittest.TestCase):
         self.assertEqual(result["summary"]["generated_statements"], 2)
         self.assertIn("CREATE TABLE `audit_log`", sql)
         self.assertIn("ALTER TABLE `target_db`.`users` ADD COLUMN `status` varchar(24) NOT NULL DEFAULT 'active' COMMENT 'current status';", sql)
-        self.assertNotIn("DROP TABLE", sql)
-        self.assertNotIn("DROP COLUMN", sql)
-        self.assertNotIn("MODIFY COLUMN", sql)
+        # Inspect executable statement lines, not explanatory safety comments.
+        self.assertNotRegex(sql, r"(?im)^\s*DROP\s+TABLE\b")
+        self.assertNotRegex(sql, r"(?im)^\s*ALTER\s+TABLE\b[^\r\n]*\bDROP\s+COLUMN\b")
+        self.assertNotRegex(sql, r"(?im)^\s*ALTER\s+TABLE\b[^\r\n]*\bMODIFY\s+COLUMN\b")
         kinds = {item["kind"] for item in result["changes"]}
         self.assertIn("column_definition_differs", kinds)
         self.assertIn("target_only_table", kinds)
