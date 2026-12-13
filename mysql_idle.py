@@ -346,8 +346,8 @@ def format_grid_clipboard_tsv(columns, rows):
     headers = [str(column) for column in columns]
     output = io.StringIO(newline="")
     writer = csv.writer(
-        output, delimiter="\\t", quotechar='"',
-        quoting=csv.QUOTE_MINIMAL, lineterminator="\\n",
+        output, delimiter="\t", quotechar='"',
+        quoting=csv.QUOTE_MINIMAL, lineterminator="\n",
     )
     writer.writerow(headers)
     for row in rows:
@@ -4437,10 +4437,10 @@ class MySQLIDLE:
                 grid_menu.grab_release()
 
         grid_menu = tk.Menu(win, tearoff=0)
-        grid_menu.add_command(label="Copy Selected Rows\\tCtrl+C", command=copy_selected_rows)
+        grid_menu.add_command(label="Copy Selected Rows (Ctrl+C)", command=copy_selected_rows)
         grid_menu.add_command(label="Copy All Filtered Preview Rows", command=copy_all_preview_rows)
         grid_menu.add_separator()
-        grid_menu.add_command(label="Select All\\tCtrl+A", command=select_all_rows)
+        grid_menu.add_command(label="Select All (Ctrl+A)", command=select_all_rows)
         tree.bind("<Control-c>", lambda _event: (copy_selected_rows(), "break")[1])
         tree.bind("<Control-a>", lambda _event: (select_all_rows(), "break")[1])
         tree.bind("<Button-3>", show_grid_context_menu)

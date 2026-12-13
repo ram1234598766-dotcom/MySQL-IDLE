@@ -34,12 +34,12 @@ class GridClipboardTests(unittest.TestCase):
     def test_grid_clipboard_tsv_round_trips_tabs_newlines_quotes_and_unicode(self):
         columns = ["id", "description"]
         rows = [
-            ["1", 'first\\tsecond\\n"quoted"'],
+            ["1", 'first\tsecond\n"quoted"'],
             ["2", "東京"],
             ["3", ""],
         ]
         payload = mysql_idle.format_grid_clipboard_tsv(columns, rows)
-        parsed = list(csv.reader(io.StringIO(payload, newline=""), delimiter="\\t"))
+        parsed = list(csv.reader(io.StringIO(payload, newline=""), delimiter="\t"))
         self.assertEqual(parsed, [columns, *rows])
 
     def test_grid_clipboard_rejects_mismatched_row_width(self):
