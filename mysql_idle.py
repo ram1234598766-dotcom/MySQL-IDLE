@@ -2368,18 +2368,18 @@ class MySQLIDLE:
                 "Connect to MySQL or MariaDB before running SQL from the workspace.",
                 parent=self.root,
             )
-            return
+            return False
         statements, rest = split_sql(str(source or ""))
         if rest.strip():
             statements.append(rest.strip())
         statements = [statement for statement in statements if not is_blank_sql(statement)]
         if not statements:
-            return
+            return False
         approved = self._preflight_statements(
             statements, source=f"SQL workspace tab '{str(tab_title)[:80]}'"
         )
         if approved is None:
-            return
+            return False
         self._queue_job("query", {
             "statements": statements,
             "stop_on_error": True,
@@ -2388,6 +2388,7 @@ class MySQLIDLE:
             "approved_statements": approved,
         })
         self.hint_var.set(f"Submitted {len(statements)} statement(s) from {str(tab_title)[:48]}")
+        return True
 
     def _handle_startup_connection_failure(self):
         """Keep startup on the compact connect dialog when a database connection fails."""
