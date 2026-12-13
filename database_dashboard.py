@@ -256,7 +256,7 @@ def dashboard_csv_rows(snapshot):
     )
     def safe_text(value):
         text = str(value or "")
-        if text.lstrip(" \\t\\r\\n").startswith(("=", "+", "-", "@")):
+        if text.lstrip().startswith(("=", "+", "-", "@")):
             return "'" + text
         return text
     rows = [header]

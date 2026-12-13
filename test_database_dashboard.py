@@ -127,6 +127,10 @@ class DatabaseDashboardTests(unittest.TestCase):
         self.assertEqual(rows[1][0], "'=evil_database")
         self.assertEqual(rows[1][1], "'+HYPERLINK(1)")
         self.assertEqual(rows[1][2], "'@cmd")
+        whitespace_formula = dict(payload)
+        whitespace_formula["largest_tables"] = [dict(payload["largest_tables"][0], name="  =cmd|'/C calc'!A0")]
+        whitespace_rows = dashboard_csv_rows(whitespace_formula)
+        self.assertEqual(whitespace_rows[1][1], "'  =cmd|'/C calc'!A0")
         self.assertEqual(rows[1][3:7], (3, 12, 4, 16))
         self.assertEqual(len(rows), 3)
 
