@@ -28,7 +28,14 @@ def _validate_columns(columns, side):
         raise ValueError(f"The {side} result has invalid column metadata.")
     names = [str(name) for name in columns]
     folded = [name.casefold() for name in names]
-    duplicates = sorted({name for name in folded if folded.count(name) > 1})
+    seen = set()
+    duplicate_names = set()
+    for name in folded:
+        if name in seen:
+            duplicate_names.add(name)
+        else:
+            seen.add(name)
+    duplicates = sorted(duplicate_names)
     if duplicates:
         raise ValueError(
             f"The {side} result contains duplicate column labels. Add unique SQL aliases before comparing: "
@@ -153,8 +160,16 @@ def compare_result_spools(reference, current, key_columns=None, max_details=DEFA
             json.dumps(dict(zip(selected_keys, key_values)), ensure_ascii=False)
             if selected_keys else "—"
         )
-        before = json.dumps(json.loads(before_json), ensure_ascii=False) if before_json else ""
-        after = json.dumps(json.loads(after_json), ensure_ascii=False) if after_json else ""
+        before_values = json.loads(before_json) if before_json else None
+        after_values = json.loads(after_json) if after_json else None
+        before = (
+            json.dumps(dict(zip(output_columns, before_values)), ensure_ascii=False)
+            if before_values is not None else ""
+        )
+        after = (
+            json.dumps(dict(zip(output_columns, after_values)), ensure_ascii=False)
+            if after_values is not None else ""
+        )
         details.append({
             "change": kind,
             "key": key_label,
