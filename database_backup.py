@@ -129,8 +129,26 @@ def write_database_backup(connection, database: str, destination, *,
                 write(f"-- Table: {table}\n")
                 write(definition[1].rstrip(";") + ";\n")
 
+                with connection.cursor() as metadata:
+                    metadata.execute(
+                        "SELECT COLUMN_NAME, EXTRA FROM information_schema.COLUMNS "
+                        "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s ORDER BY ORDINAL_POSITION",
+                        (database, table),
+                    )
+                    column_metadata = metadata.fetchall()
+                # Invisible columns are explicitly selected; generated columns are
+                # omitted from INSERT because MySQL computes them during restore.
+                columns = [
+                    str(name) for name, extra in column_metadata
+                    if "generated" not in str(extra or "").casefold()
+                ]
+                if not columns:
+                    continue
+                column_sql = ", ".join(quote_identifier(column) for column in columns)
                 with connection.cursor(data_cursor_class) as cursor:
-                    cursor.execute(f"SELECT * FROM {database_sql}.{table_sql}")
+                    cursor.execute(
+                        f"SELECT {column_sql} FROM {database_sql}.{table_sql}"
+                    )
                     if not cursor.description:
                         continue
                     columns = [str(item[0]) for item in cursor.description]
