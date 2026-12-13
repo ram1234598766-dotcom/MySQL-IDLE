@@ -115,6 +115,89 @@ class GridClipboardTests(unittest.TestCase):
                 ["selected.csv", "source.csv"],
             )
 
+    def test_selected_row_json_export_preserves_full_values_and_query_order(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_json_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            destination = root / "selected.json"
+            full_value = "start\\t" + ("json-payload-" * 20) + "\\n東京, \\"quoted\\""
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "payload"])
+                writer.writerow(["1", "first"])
+                writer.writerow(["2", full_value])
+                writer.writerow(["3", "third"])
+            exported = mysql_idle.export_result_rows(
+                source, destination, ["id", "payload"], [2, 1, 1]
+            )
+            self.assertEqual(exported, 2)
+            self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), [
+                {"id": "2", "payload": full_value},
+                {"id": "3", "payload": "third"},
+            ])
+            self.assertGreater(len(json.loads(destination.read_text(encoding="utf-8"))[0]["payload"]),
+                               mysql_idle.MAX_CELL_WIDTH)
+            self.assertEqual(sorted(path.name for path in root.iterdir()),
+                             ["selected.json", "source.csv"])
+
+    def test_selected_row_xlsx_export_keeps_full_values_as_literal_text(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_xlsx_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            destination = root / "selected.xlsx"
+            full_value = "start\\t" + ("xlsx-payload-" * 20) + "\\n東京"
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["id", "payload", "formula_like"])
+                writer.writerow(["1", "first", "safe"])
+                writer.writerow(["2", full_value, "=1+1"])
+            exported = mysql_idle.export_result_rows(
+                source, destination, ["id", "payload", "formula_like"], [1]
+            )
+            self.assertEqual(exported, 1)
+            with zipfile.ZipFile(destination) as workbook:
+                sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+            namespace = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+            values = {}
+            for cell in sheet.findall(".//x:c", namespace):
+                text_node = cell.find(".//x:t", namespace)
+                values[cell.attrib["r"]] = (
+                    cell.attrib.get("t"), text_node.text if text_node is not None else ""
+                )
+            self.assertEqual(values["A2"][1], "2")
+            self.assertEqual(values["B2"][1], full_value)
+            self.assertEqual(values["C2"], ("inlineStr", "=1+1"))
+            self.assertEqual(sorted(path.name for path in root.iterdir()),
+                             ["selected.xlsx", "source.csv"])
+
+    def test_selected_row_export_rejects_unsupported_extensions_and_source_overwrite(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_export_guard_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            source.write_text("id\\n1\\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "different from the temporary result file"):
+                mysql_idle.export_result_rows(source, source, ["id"], [0])
+            with self.assertRaisesRegex(ValueError, "Choose a .csv, .json, or .xlsx"):
+                mysql_idle.export_result_rows(
+                    source, root / "selected.txt", ["id"], [0]
+                )
+
+    def test_selected_row_xlsx_export_preserves_existing_file_on_cell_limit_failure(self):
+        with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_xlsx_atomic_") as tmp:
+            root = Path(tmp)
+            source = root / "source.csv"
+            destination = root / "selected.xlsx"
+            with source.open("w", newline="", encoding="utf-8-sig") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["payload"])
+                writer.writerow(["x" * 32768])
+            destination.write_text("keep-existing", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "32,767-character limit"):
+                mysql_idle.export_result_rows(source, destination, ["payload"], [0])
+            self.assertEqual(destination.read_text(encoding="utf-8"), "keep-existing")
+            self.assertEqual(sorted(path.name for path in root.iterdir()),
+                             ["selected.xlsx", "source.csv"])
+
     def test_filter_searches_full_cell_text_beyond_display_truncation(self):
         with tempfile.TemporaryDirectory(prefix="mysql_idle_spool_filter_") as tmp:
             source = Path(tmp) / "result.csv"

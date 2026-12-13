@@ -703,6 +703,38 @@ def export_csv_result_to_xlsx(source_path, destination_path, columns):
                 pass
 
 
+def export_result_rows(source_path, destination_path, columns, row_indices):
+    """Export selected preview rows as CSV, JSON, or XLSX using complete spool values.
+
+    Selection is de-duplicated and written in original query order. JSON and
+    XLSX use a temporary selected-row CSV spool so all formats share the same
+    validation and bounded-memory selection pass.
+    """
+    source_identity = os.path.normcase(os.path.realpath(os.fspath(source_path)))
+    destination = Path(destination_path)
+    destination_identity = os.path.normcase(os.path.realpath(os.fspath(destination)))
+    if source_identity == destination_identity:
+        raise ValueError("The export destination must be different from the temporary result file.")
+
+    extension = destination.suffix.casefold()
+    if extension not in {".csv", ".json", ".xlsx"}:
+        raise ValueError("Choose a .csv, .json, or .xlsx file extension for the export.")
+
+    if extension == ".csv":
+        return export_csv_result_rows(source_path, destination, columns, row_indices)
+
+    with tempfile.TemporaryDirectory(prefix="mysql_idle_selected_export_") as work:
+        selected_spool = Path(work) / "selected.csv"
+        exported = export_csv_result_rows(
+            source_path, selected_spool, columns, row_indices
+        )
+        if extension == ".json":
+            export_csv_result_to_json(selected_spool, destination, columns)
+        else:
+            export_csv_result_to_xlsx(selected_spool, destination, columns)
+    return exported
+
+
 def fmt_error(exc):
     if len(exc.args) >= 2 and isinstance(exc.args[0], int):
         return f"ERROR {exc.args[0]}: {exc.args[1]}"
@@ -4585,23 +4617,41 @@ class MySQLIDLE:
                 status_var.set(f"Cannot export selected rows: {exc}")
                 return
             path = filedialog.asksaveasfilename(
-                title="Export Selected Result Rows",
+                title="Export Result Grid Rows",
                 parent=win,
                 defaultextension=".csv",
-                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+                filetypes=[
+                    ("CSV files", "*.csv"),
+                    ("Excel workbooks", "*.xlsx"),
+                    ("JSON files", "*.json"),
+                    ("All files", "*.*"),
+                ],
             )
             if not path:
                 return
+            export_format = Path(path).suffix.casefold()
+            format_label = {
+                ".csv": "CSV",
+                ".json": "JSON",
+                ".xlsx": "Excel workbook",
+            }.get(export_format)
+            if format_label is None:
+                messagebox.showerror(
+                    "Unsupported export format",
+                    "Choose a .csv, .json, or .xlsx file extension.",
+                    parent=win,
+                )
+                return
             try:
-                exported = export_csv_result_rows(
+                exported = export_result_rows(
                     result["path"], path, columns, row_indices
                 )
-            except (OSError, csv.Error, ValueError, TypeError, IndexError) as exc:
+            except (OSError, csv.Error, ValueError, TypeError, IndexError, zipfile.BadZipFile) as exc:
                 messagebox.showerror("Cannot export selected rows", str(exc), parent=win)
                 return
             status_var.set(
                 f"Exported {exported:,} selected preview row(s) with full values "
-                f"in original query order to {path}."
+                f"in original query order to {path} as {format_label}."
             )
 
         def export_selected_rows():
@@ -4751,9 +4801,9 @@ class MySQLIDLE:
         grid_menu.add_command(label="Copy Selected Rows (Ctrl+C)", command=copy_selected_rows)
         grid_menu.add_command(label="Copy All Filtered Preview Rows", command=copy_all_preview_rows)
         grid_menu.add_separator()
-        grid_menu.add_command(label="Export Selected Rows as CSV...", command=export_selected_rows)
+        grid_menu.add_command(label="Export Selected Rows...", command=export_selected_rows)
         grid_menu.add_command(
-            label="Export All Filtered Preview Rows as CSV...",
+            label="Export All Filtered Preview Rows...",
             command=export_all_filtered_preview_rows,
         )
         grid_menu.add_separator()
