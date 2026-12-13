@@ -3800,8 +3800,26 @@ class MySQLIDLE:
         self.hint_var.set(f"Queued {len(statements)} statement(s) from {str(tab_title)[:48]}")
         return request_id
 
+    def _reveal_startup_connection_recovery(self):
+        """Show the authenticated workspace when the startup retry UI cannot open."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+        except Exception:
+            logging.exception("Could not reveal the workspace after a startup connection failure")
+        try:
+            self.hint_var.set(
+                "Master password verified · MySQL connection failed. Use File → Connect to retry."
+            )
+        except Exception:
+            logging.exception("Could not update the startup connection recovery hint")
+        try:
+            self.update_status()
+        except Exception:
+            logging.exception("Could not refresh status in startup connection recovery mode")
+
     def _handle_startup_connection_failure(self):
-        """Keep startup on the compact connect dialog when a database connection fails."""
+        """Keep startup recoverable if the MySQL error dialog or retry scheduling fails."""
         if (
             self._closing
             or not self._startup_reveal_pending
@@ -3813,15 +3831,28 @@ class MySQLIDLE:
         retry_defaults = dict(self._startup_retry_defaults or {})
         self._pending_startup_connect_error = None
         self._startup_reveal_pending = False
-        messagebox.showerror(
-            "Could not connect to MySQL",
-            error_message or "The connection failed. Check the server details and try again.",
-            parent=self.root,
-        )
-        if not self._closing:
-            self.root.after_idle(
-                lambda defaults=retry_defaults: self.connect_dialog(defaults_override=defaults)
+        try:
+            messagebox.showerror(
+                "Could not connect to MySQL",
+                error_message or "The connection failed. Check the server details and try again.",
+                parent=self.root,
             )
+        except Exception:
+            # This handler runs from a later Tk callback, outside the guarded
+            # startup_authenticate call. A Tk dialog failure must not strand the
+            # already-authenticated user behind a withdrawn root window.
+            logging.exception("Could not display the startup MySQL connection error")
+            self._reveal_startup_connection_recovery()
+            return
+
+        if not self._closing:
+            try:
+                self.root.after_idle(
+                    lambda defaults=retry_defaults: self.connect_dialog(defaults_override=defaults)
+                )
+            except Exception:
+                logging.exception("Could not schedule the startup MySQL connection retry dialog")
+                self._reveal_startup_connection_recovery()
 
     def startup_authenticate(self):
         """Create the initial credential vault or unlock and reuse it on later launches."""

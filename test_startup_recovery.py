@@ -144,5 +144,59 @@ class StartupCallbackRecoveryTests(unittest.TestCase):
         self.assertFalse(root.visible)
 
 
+
+    def test_startup_connection_error_dialog_failure_reveals_authenticated_workspace(self):
+        root = _FakeRoot()
+        app = type("StartupApp", (), {})()
+        app._closing = False
+        app._startup_reveal_pending = True
+        app.connected = False
+        app._pending_startup_connect_error = "MySQL server is unavailable"
+        app._startup_retry_defaults = {"host": "localhost"}
+        app.root = root
+        app.hint_var = _FakeValue()
+        app.update_status = lambda: setattr(app, "status_refreshed", True)
+        app.connect_dialog = lambda **kwargs: None
+
+        with (
+            patch.object(
+                mysql_idle.messagebox, "showerror",
+                side_effect=RuntimeError("Tk message box backend failed"),
+            ),
+            patch.object(mysql_idle.logging, "exception"),
+        ):
+            mysql_idle.MySQLIDLE._handle_startup_connection_failure(app)
+
+        self.assertTrue(root.visible)
+        self.assertTrue(root.lifted)
+        self.assertIn("File → Connect", app.hint_var.value)
+        self.assertTrue(app.status_refreshed)
+        self.assertFalse(app._startup_reveal_pending)
+
+    def test_startup_connection_retry_scheduling_failure_reveals_workspace(self):
+        root = _FakeRoot()
+        root.after_idle = lambda callback: (_ for _ in ()).throw(RuntimeError("Tk is closing"))
+        app = type("StartupApp", (), {})()
+        app._closing = False
+        app._startup_reveal_pending = True
+        app.connected = False
+        app._pending_startup_connect_error = "Access denied"
+        app._startup_retry_defaults = {"user": "root"}
+        app.root = root
+        app.hint_var = _FakeValue()
+        app.update_status = lambda: setattr(app, "status_refreshed", True)
+        app.connect_dialog = lambda **kwargs: None
+
+        with (
+            patch.object(mysql_idle.messagebox, "showerror"),
+            patch.object(mysql_idle.logging, "exception"),
+        ):
+            mysql_idle.MySQLIDLE._handle_startup_connection_failure(app)
+
+        self.assertTrue(root.visible)
+        self.assertTrue(root.lifted)
+        self.assertIn("File → Connect", app.hint_var.value)
+        self.assertTrue(app.status_refreshed)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
