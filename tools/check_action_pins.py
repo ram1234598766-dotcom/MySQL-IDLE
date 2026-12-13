@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 WORKFLOWS_DIR = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-USES_PATTERN = re.compile(r"^\s*(?:-\s*)?uses:\s*(\S+)", re.MULTILINE)
+USES_PATTERN = re.compile(r"^[ \t]*(?:-[ \t]*)?uses:[ \t]*(\S+)", re.MULTILINE)
 COMMIT_REFERENCE = re.compile(r"^[^@\s]+@[0-9a-fA-F]{40}$")
 DOCKER_REFERENCE = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-fA-F]{64}$")
 
@@ -26,12 +26,12 @@ def check_workflows() -> list[str]:
     for path in workflow_files:
         content = path.read_text(encoding="utf-8")
         for match in USES_PATTERN.finditer(content):
-            reference = match.group(1).strip("\\"'"")
+            reference = match.group(1).strip("'\"")
             if reference.startswith("./"):
                 continue
             if COMMIT_REFERENCE.fullmatch(reference) or DOCKER_REFERENCE.fullmatch(reference):
                 continue
-            line = content.count("\\n", 0, match.start()) + 1
+            line = content.count("\n", 0, match.start()) + 1
             failures.append(
                 f"{path.relative_to(WORKFLOWS_DIR.parent.parent)}:{line}: "
                 f"mutable or unpinned action reference: {reference}"
@@ -42,7 +42,7 @@ def check_workflows() -> list[str]:
 if __name__ == "__main__":
     problems = check_workflows()
     if problems:
-        print("\\n".join(problems), file=sys.stderr)
+        print("\n".join(problems), file=sys.stderr)
         print("Pin external actions to immutable full commit SHAs.", file=sys.stderr)
         raise SystemExit(1)
     print("All external GitHub Actions are pinned to immutable commit SHAs.")
