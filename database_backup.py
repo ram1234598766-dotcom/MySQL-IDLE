@@ -43,15 +43,12 @@ def _single_line(value):
     return str(value).replace("\r", " ").replace("\n", " ")
 
 
-def _write_insert(handle, write, database, table, columns, rows, connection):
-    if not rows:
+def _write_insert(write, database, table, columns, escaped_rows):
+    if not escaped_rows:
         return
     column_list = ", ".join(quote_identifier(column) for column in columns)
-    prefix = f"INSERT INTO {quote_identifier(database)}.{quote_identifier(table)} ({column_list}) VALUES\n"
-    values = []
-    for row in rows:
-        values.append("(" + ", ".join(_escaped_value(connection, value) for value in row) + ")")
-    write(prefix + ",\n".join(values) + ";\n")
+    prefix = f"INSERT INTO {quote_identifier(database)}.{quote_identifier(table)} ({column_list}) VALUES\\n"
+    write(prefix + ",\\n".join(escaped_rows) + ";\\n")
 
 
 def write_database_backup(connection, database: str, destination, *,
@@ -167,6 +164,10 @@ def write_database_backup(connection, database: str, destination, *,
                         (database, table),
                     )
                     column_metadata = metadata.fetchall()
+                if not column_metadata:
+                    raise DatabaseBackupError(
+                        f"MySQL did not return column metadata for table {table!r}; backup stopped."
+                    )
                 # Invisible columns are explicitly selected; generated columns are
                 # omitted from INSERT because MySQL computes them during restore.
                 columns = [
@@ -191,7 +192,9 @@ def write_database_backup(connection, database: str, destination, *,
                         f"SELECT {column_sql} FROM {database_sql}.{table_sql}"
                     )
                     if not cursor.description:
-                        continue
+                        raise DatabaseBackupError(
+                            f"MySQL did not return a result description for table {table!r}; backup stopped."
+                        )
                     columns = [str(item[0]) for item in cursor.description]
                     pending = []
                     pending_bytes = 0
@@ -208,14 +211,10 @@ def write_database_backup(connection, database: str, destination, *,
                                 len(pending) >= BACKUP_FETCH_ROWS
                                 or pending_bytes + size > MAX_INSERT_BATCH_BYTES
                             ):
-                                _write_insert(
-                                    handle, write, database, table, columns,
-                                    pending, connection,
-                                )
-                                row_count += len(pending)
+                                _write_insert(write, database, table, columns, pending)
                                 pending = []
                                 pending_bytes = 0
-                            pending.append(row)
+                            pending.append(row_values)
                             pending_bytes += size
                         if progress:
                             progress({
@@ -226,11 +225,7 @@ def write_database_backup(connection, database: str, destination, *,
                                 "rows_exported": row_count + len(pending),
                             })
                     if pending:
-                        _write_insert(
-                            handle, write, database, table, columns,
-                            pending, connection,
-                        )
-                        row_count += len(pending)
+                        _write_insert(write, database, table, columns, pending)
                 table_count += 1
                 if progress:
                     progress({
