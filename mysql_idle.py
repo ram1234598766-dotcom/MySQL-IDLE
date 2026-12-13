@@ -2426,6 +2426,13 @@ class MySQLIDLE:
         dialog = ConnectDialog(
             self.root, defaults, require_master_password=initial_page
         )
+        # The dialog may have explicitly saved or deleted a connection profile.
+        # Reload the shared settings object so a later connection-state write or
+        # application shutdown cannot overwrite those changes with stale memory.
+        self.cfg = load_config()
+        workspace = getattr(self, "_sql_workspace", None)
+        if workspace is not None:
+            workspace.config = self.cfg
         if dialog.master_authenticated:
             self.master_authenticated = True
         if dialog.result:
